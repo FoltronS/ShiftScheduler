@@ -400,6 +400,34 @@ function renameTemplate(id, name) {
   return true;
 }
 
+function duplicateTemplate(id) {
+  const src = templates.find(t => t.id === id);
+  if (!src) return;
+  // Generate unique copy name
+  let copyName = src.name + ' (副本)';
+  let n = 2;
+  while (templates.some(t => t.name.trim().toLowerCase() === copyName.toLowerCase())) {
+    copyName = src.name + ` (副本${n})`;
+    n++;
+  }
+  const v = _validateTplName(copyName);
+  if (!v.ok) { showToast(v.error, 3000); return; }
+
+  const newId = uid();
+  templates.push({ id: newId, name: v.name });
+
+  // Copy all per-template localStorage data from source
+  _TPL_KEYS.forEach(key => {
+    const val = localStorage.getItem(key + '_' + id);
+    if (val !== null) localStorage.setItem(key + '_' + newId, val);
+  });
+
+  _saveTemplates();
+  switchTemplate(newId);
+  if (typeof renderTemplateSwitcher === 'function') renderTemplateSwitcher();
+  showToast(`已复制为「${v.name}」`);
+}
+
 async function deleteTemplate(id) {
   if (templates.length <= 1) { showToast('至少需要保留一个模板', 3000); return; }
   const tpl = templates.find(t => t.id === id);

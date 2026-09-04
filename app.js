@@ -18,6 +18,36 @@ const _svCharts = {};
 function renderGrid() {
   const days = dim(curYear, curMonth);
 
+  // ── Empty state: no employees at all
+  if (employees.length === 0) {
+    document.getElementById('tbl-head').innerHTML = '';
+    document.getElementById('tbl-body').innerHTML = '';
+    _lastViol = {};
+    _lastDayViol = {};
+    _updateViolationBtn();
+    _updateHiddenBtn();
+
+    const wrap = document.getElementById('tbl-wrap');
+    if (!wrap.querySelector('.empty-state')) {
+      const el = document.createElement('div');
+      el.className = 'empty-state';
+      el.innerHTML = `
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4-4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <path d="M23 21v-2a4 4 0 00-3-3.87"/>
+          <path d="M16 3.13a4 4 0 010 7.75"/>
+        </svg>
+        <div class="empty-state-title">暂无员工</div>
+        <div class="empty-state-sub">点击右上角 <strong>+</strong> 添加员工，或使用 <strong>导入 CSV</strong> 批量导入</div>`;
+      wrap.appendChild(el);
+    }
+    return;
+  }
+
+  // Remove empty state if it exists
+  document.getElementById('tbl-wrap').querySelector('.empty-state')?.remove();
+
   // Precompute day violations (Rule 5)
   const _dayViol = {};
   for (let d = 1; d <= days; d++) _dayViol[d] = _getDayViolations(curYear, curMonth, d);
@@ -1484,6 +1514,7 @@ function renderStats() {
 // ─────────────────────────────────────────────────────────────────────────────
 let _tplDropdownOpen = false;
 let _tplEditingId    = null;   // template being renamed (null = create mode)
+let _tplDragId       = null;   // template being dragged
 
 function renderTemplateSwitcher() {
   const wrap = document.getElementById('tpl-switcher');
@@ -1494,11 +1525,20 @@ function renderTemplateSwitcher() {
   let dd = '';
   if (_tplDropdownOpen) {
     dd = '<div class="tpl-dropdown">';
-    templates.forEach(t => {
+    templates.forEach((t, idx) => {
       const active = t.id === currentTplId;
-      dd += `<div class="tpl-item${active ? ' active' : ''}" data-tpl-id="${t.id}">
+      dd += `<div class="tpl-item${active ? ' active' : ''}" data-tpl-id="${t.id}" data-tpl-idx="${idx}"
+          ondragover="_tplDragOver(event,'${t.id}')" ondrop="_tplDrop(event,'${t.id}')" ondragend="_tplDragEnd()">
+        <span class="tpl-drag-handle" draggable="true" ondragstart="_tplDragStart(event,'${t.id}')">
+          <svg width="7" height="11" viewBox="0 0 7 11" fill="currentColor"><circle cx="2" cy="1.5" r="1"/><circle cx="5" cy="1.5" r="1"/><circle cx="2" cy="5.5" r="1"/><circle cx="5" cy="5.5" r="1"/><circle cx="2" cy="9.5" r="1"/><circle cx="5" cy="9.5" r="1"/></svg>
+        </span>
         <span class="tpl-item-name" onclick="event.stopPropagation();_tplDropdownOpen=false;switchTemplate('${t.id}')">${esc(t.name)}</span>
         <span class="tpl-item-actions">
+          <button class="tpl-act-btn" title="复制" onclick="event.stopPropagation();duplicateTemplate('${t.id}')">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
+            </svg>
+          </button>
           <button class="tpl-act-btn" title="重命名" onclick="event.stopPropagation();openTplModal('${t.id}')">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
               <path d="M17 3a2.83 2.83 0 114 4L7.5 20.5 2 22l1.5-5.5z"/>
@@ -1541,8 +1581,60 @@ function toggleTplDropdown() {
 
 function _closeTplDropdown() {
   if (!_tplDropdownOpen) return;
-  _tplDropdownOpen = false;
+  const dd = document.querySelector('.tpl-dropdown');
+  if (dd && !dd.classList.contains('closing')) {
+    dd.classList.add('closing');
+    dd.addEventListener('animationend', () => {
+      _tplDropdownOpen = false;
+      renderTemplateSwitcher();
+    }, { once: true });
+  } else {
+    _tplDropdownOpen = false;
+    renderTemplateSwitcher();
+  }
+}
+
+// Template drag-to-reorder
+function _tplDragStart(e, id) {
+  _tplDragId = id;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', id);
+  setTimeout(() => {
+    document.querySelector(`.tpl-item[data-tpl-id="${id}"]`)?.classList.add('tpl-dragging');
+  }, 0);
+}
+
+function _tplDragOver(e, targetId) {
+  if (!_tplDragId || _tplDragId === targetId) return;
+  e.preventDefault();
+  document.querySelectorAll('.tpl-item').forEach(el =>
+    el.classList.remove('tpl-drag-over-top', 'tpl-drag-over-bottom'));
+  const el = document.querySelector(`.tpl-item[data-tpl-id="${targetId}"]`);
+  if (!el) return;
+  const mid = el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
+  el.classList.add(e.clientY < mid ? 'tpl-drag-over-top' : 'tpl-drag-over-bottom');
+}
+
+function _tplDrop(e, targetId) {
+  e.preventDefault();
+  if (!_tplDragId || _tplDragId === targetId) { _tplDragEnd(); return; }
+  const el = document.querySelector(`.tpl-item[data-tpl-id="${targetId}"]`);
+  const below = el?.classList.contains('tpl-drag-over-bottom');
+  const fromIdx = templates.findIndex(t => t.id === _tplDragId);
+  let   toIdx   = templates.findIndex(t => t.id === targetId);
+  if (fromIdx < 0 || toIdx < 0) { _tplDragEnd(); return; }
+  const [tpl] = templates.splice(fromIdx, 1);
+  toIdx = templates.findIndex(t => t.id === targetId);
+  templates.splice(below ? toIdx + 1 : toIdx, 0, tpl);
+  _saveTemplates();
+  _tplDragEnd();
   renderTemplateSwitcher();
+}
+
+function _tplDragEnd() {
+  document.querySelectorAll('.tpl-item').forEach(el =>
+    el.classList.remove('tpl-dragging', 'tpl-drag-over-top', 'tpl-drag-over-bottom'));
+  _tplDragId = null;
 }
 
 // Close dropdown when clicking outside
@@ -1596,6 +1688,7 @@ document.getElementById('tpl-modal').addEventListener('click', e => {
 // ─────────────────────────────────────────────────────────────────────────────
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeEmpModal(); closeSettings(); closeWorkerDetail(); closeViolationsModal(); _closeDiceConfirm(); _closeCtx(); closeTplModal(); _closeTplDropdown(); }
+
   if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   if ((e.ctrlKey || e.metaKey) && (e.key === 'Z' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
