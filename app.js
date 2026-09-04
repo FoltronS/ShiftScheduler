@@ -1480,10 +1480,122 @@ function renderStats() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+//  TEMPLATE SWITCHER UI
+// ─────────────────────────────────────────────────────────────────────────────
+let _tplDropdownOpen = false;
+let _tplEditingId    = null;   // template being renamed (null = create mode)
+
+function renderTemplateSwitcher() {
+  const wrap = document.getElementById('tpl-switcher');
+  if (!wrap) return;
+  const cur = templates.find(t => t.id === currentTplId);
+  const curName = cur ? esc(cur.name) : 'Default';
+
+  let dd = '';
+  if (_tplDropdownOpen) {
+    dd = '<div class="tpl-dropdown">';
+    templates.forEach(t => {
+      const active = t.id === currentTplId;
+      dd += `<div class="tpl-item${active ? ' active' : ''}" data-tpl-id="${t.id}">
+        <span class="tpl-item-name" onclick="event.stopPropagation();_tplDropdownOpen=false;switchTemplate('${t.id}')">${esc(t.name)}</span>
+        <span class="tpl-item-actions">
+          <button class="tpl-act-btn" title="重命名" onclick="event.stopPropagation();openTplModal('${t.id}')">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M17 3a2.83 2.83 0 114 4L7.5 20.5 2 22l1.5-5.5z"/>
+            </svg>
+          </button>
+          <button class="tpl-act-btn tpl-act-del" title="删除" onclick="event.stopPropagation();deleteTemplate('${t.id}')">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </span>
+      </div>`;
+    });
+    dd += `<div class="tpl-add" onclick="event.stopPropagation();openTplModal()">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      新建模板
+    </div>`;
+    dd += '</div>';
+  }
+
+  wrap.innerHTML = `
+    <button class="tpl-btn" onclick="event.stopPropagation();toggleTplDropdown()">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+      </svg>
+      <span class="tpl-btn-name">${curName}</span>
+      <svg class="tpl-chevron${_tplDropdownOpen ? ' open' : ''}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+        <polyline points="6 9 12 15 18 9"/>
+      </svg>
+    </button>
+    ${dd}`;
+}
+
+function toggleTplDropdown() {
+  _tplDropdownOpen = !_tplDropdownOpen;
+  renderTemplateSwitcher();
+}
+
+function _closeTplDropdown() {
+  if (!_tplDropdownOpen) return;
+  _tplDropdownOpen = false;
+  renderTemplateSwitcher();
+}
+
+// Close dropdown when clicking outside
+document.addEventListener('click', e => {
+  if (_tplDropdownOpen && !e.target.closest('.tpl-switcher')) _closeTplDropdown();
+});
+
+function openTplModal(editId) {
+  _tplEditingId = editId || null;
+  const modal = document.getElementById('tpl-modal');
+  const input = document.getElementById('inp-tpl-name');
+  if (_tplEditingId) {
+    document.getElementById('tpl-modal-title').textContent = '重命名模板';
+    const tpl = templates.find(t => t.id === _tplEditingId);
+    input.value = tpl ? tpl.name : '';
+  } else {
+    document.getElementById('tpl-modal-title').textContent = '新建模板';
+    input.value = '';
+  }
+  _closeTplDropdown();
+  modal.classList.add('open');
+  setTimeout(() => input.focus(), 60);
+}
+
+function closeTplModal() {
+  document.getElementById('tpl-modal').classList.remove('open');
+  _tplEditingId = null;
+}
+
+function confirmTplModal() {
+  const name = document.getElementById('inp-tpl-name').value;
+  let ok;
+  if (_tplEditingId) {
+    ok = renameTemplate(_tplEditingId, name);
+  } else {
+    ok = createTemplate(name);
+  }
+  if (ok) closeTplModal();
+}
+
+document.getElementById('inp-tpl-name').addEventListener('keydown', e => {
+  if (e.key === 'Enter') confirmTplModal();
+});
+
+document.getElementById('tpl-modal').addEventListener('click', e => {
+  if (e.target === document.getElementById('tpl-modal')) closeTplModal();
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 //  KEYBOARD SHORTCUTS
 // ─────────────────────────────────────────────────────────────────────────────
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeEmpModal(); closeSettings(); closeWorkerDetail(); closeViolationsModal(); _closeDiceConfirm(); _closeCtx(); }
+  if (e.key === 'Escape') { closeEmpModal(); closeSettings(); closeWorkerDetail(); closeViolationsModal(); _closeDiceConfirm(); _closeCtx(); closeTplModal(); _closeTplDropdown(); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   if ((e.ctrlKey || e.metaKey) && (e.key === 'Z' || (e.key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
   if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
@@ -1494,3 +1606,4 @@ document.addEventListener('keydown', e => {
 // ─────────────────────────────────────────────────────────────────────────────
 load();
 render();
+renderTemplateSwitcher();

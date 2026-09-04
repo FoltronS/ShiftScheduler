@@ -77,6 +77,132 @@ body {
 
 .hdivider { width: 1px; height: 22px; background: #334155; margin: 0 3px; }
 
+/* ── TEMPLATE SWITCHER ──────────────────────────────────── */
+.tpl-switcher {
+  position: relative;
+}
+
+.tpl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  transition: all .15s;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.tpl-btn:hover { background: #1e293b; border-color: #475569; }
+
+.tpl-btn-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.tpl-chevron { transition: transform .15s; flex-shrink: 0; }
+.tpl-chevron.open { transform: rotate(180deg); }
+
+.tpl-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 220px;
+  max-width: 320px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  z-index: 200;
+  padding: 4px;
+  animation: tplFadeIn .12s ease-out;
+}
+
+@keyframes tplFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.tpl-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background .1s;
+  gap: 8px;
+}
+
+.tpl-item:hover { background: #334155; }
+
+.tpl-item.active {
+  background: #1e3a5f;
+}
+
+.tpl-item.active .tpl-item-name { color: #93c5fd; font-weight: 600; }
+
+.tpl-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.tpl-item-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity .1s;
+  flex-shrink: 0;
+}
+
+.tpl-item:hover .tpl-item-actions { opacity: 1; }
+
+.tpl-act-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all .1s;
+}
+
+.tpl-act-btn:hover { background: #475569; color: #e2e8f0; }
+.tpl-act-del:hover { background: #7f1d1d; color: #fca5a5; }
+
+.tpl-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-top: 2px;
+  border-top: 1px solid #334155;
+  border-radius: 0 0 5px 5px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #60a5fa;
+  font-weight: 500;
+  transition: background .1s;
+}
+
+.tpl-add:hover { background: #334155; }
+
 /* ── CONTROLS ────────────────────────────────────────────── */
 .controls {
   position: sticky;

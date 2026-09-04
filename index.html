@@ -23,6 +23,8 @@
     ShiftScheduler
   </div>
   <div class="header-right">
+    <div class="tpl-switcher" id="tpl-switcher"></div>
+    <div class="hdivider"></div>
     <button class="hbtn active" id="btn-grid" onclick="switchView('grid')">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
         <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
@@ -221,6 +223,18 @@
     <div class="modal-footer">
       <button class="btn-cancel" onclick="closeEmpModal()">取消</button>
       <button class="btn-ok" onclick="confirmEmp()">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── TEMPLATE NAME MODAL ───────────────────────────────────────────────────── -->
+<div class="overlay" id="tpl-modal">
+  <div class="modal">
+    <div class="modal-title" id="tpl-modal-title">新建模板</div>
+    <div class="fg"><label>模板名称 *</label><input id="inp-tpl-name" type="text" placeholder="例：Foltron" maxlength="50"/></div>
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="closeTplModal()">取消</button>
+      <button class="btn-ok" onclick="confirmTplModal()">确认</button>
     </div>
   </div>
 </div>

@@ -30,6 +30,10 @@ let lockedMonths = {};   // { 'YYYY-MM': true } — months that cannot be edited
 
 let curView     = 'grid';
 
+// ── Template state ──────────────────────────────────────────────────────────
+let templates    = [];    // [{ id, name }]
+let currentTplId = null;  // active template ID
+
 // drag state
 let dragging    = false;
 let dragShift   = null;
@@ -208,13 +212,22 @@ function cycleShift(cur) {
 // ─────────────────────────────────────────────────────────────────────────────
 //  PERSIST
 // ─────────────────────────────────────────────────────────────────────────────
+const _TPL_KEYS = ['ss_emp', 'ss_sch', 'ss_shifts', 'ss_default_dept', 'ss_mon', 'ss_locked'];
+function _tplKey(base) { return base + '_' + currentTplId; }
+
 function save() {
-  localStorage.setItem('ss_emp',          JSON.stringify(employees));
-  localStorage.setItem('ss_sch',          JSON.stringify(schedule));
-  localStorage.setItem('ss_shifts',       JSON.stringify(SHIFTS));
-  localStorage.setItem('ss_default_dept', defaultDept);
-  localStorage.setItem('ss_mon',          JSON.stringify({ y: curYear, m: curMonth }));
-  localStorage.setItem('ss_locked',       JSON.stringify(lockedMonths));
+  localStorage.setItem(_tplKey('ss_emp'),          JSON.stringify(employees));
+  localStorage.setItem(_tplKey('ss_sch'),          JSON.stringify(schedule));
+  localStorage.setItem(_tplKey('ss_shifts'),       JSON.stringify(SHIFTS));
+  localStorage.setItem(_tplKey('ss_default_dept'), defaultDept);
+  localStorage.setItem(_tplKey('ss_mon'),          JSON.stringify({ y: curYear, m: curMonth }));
+  localStorage.setItem(_tplKey('ss_locked'),       JSON.stringify(lockedMonths));
+  _saveTemplates();
+}
+
+function _saveTemplates() {
+  localStorage.setItem('ss_templates',   JSON.stringify(templates));
+  localStorage.setItem('ss_current_tpl', currentTplId);
 }
 
 // ── Undo / Redo ──────────────────────────────────────────────────────────────
@@ -275,8 +288,34 @@ function _updateLockBtn() {
 }
 
 function load() {
+  // ── Template migration: move legacy unsuffixed keys into a "Default" template ─
+  const savedTpls = localStorage.getItem('ss_templates');
+  if (savedTpls) {
+    templates    = JSON.parse(savedTpls);
+    currentTplId = localStorage.getItem('ss_current_tpl') || templates[0]?.id || '_default';
+    // Ensure currentTplId still exists
+    if (!templates.some(t => t.id === currentTplId)) currentTplId = templates[0]?.id || '_default';
+  } else {
+    // First run or migrating from pre-template version
+    templates    = [{ id: '_default', name: 'Default' }];
+    currentTplId = '_default';
+    // Move existing data to suffixed keys
+    _TPL_KEYS.forEach(key => {
+      const val = localStorage.getItem(key);
+      if (val !== null) {
+        localStorage.setItem(key + '__default', val);
+        localStorage.removeItem(key);
+      }
+    });
+    _saveTemplates();
+  }
+
+  _loadTemplateData();
+}
+
+function _loadTemplateData() {
   // shift config — fall back to defaults
-  const savedShifts = localStorage.getItem('ss_shifts');
+  const savedShifts = localStorage.getItem(_tplKey('ss_shifts'));
   SHIFTS = savedShifts ? JSON.parse(savedShifts) : DEFAULT_SHIFTS.map(s => ({ ...s }));
   rebuildMaps();
 
@@ -287,16 +326,16 @@ function load() {
   SHIFTS.forEach(s => { if (s.consec === undefined) s.consec = _defaultConsec[s.id] ?? 3; });
   rebuildMaps();
 
-  const e   = localStorage.getItem('ss_emp');
-  const sc  = localStorage.getItem('ss_sch');
-  const mo  = localStorage.getItem('ss_mon');
-  const dd  = localStorage.getItem('ss_default_dept');
-  const lk  = localStorage.getItem('ss_locked');
+  const e   = localStorage.getItem(_tplKey('ss_emp'));
+  const sc  = localStorage.getItem(_tplKey('ss_sch'));
+  const mo  = localStorage.getItem(_tplKey('ss_mon'));
+  const dd  = localStorage.getItem(_tplKey('ss_default_dept'));
+  const lk  = localStorage.getItem(_tplKey('ss_locked'));
 
-  if (e)  employees    = JSON.parse(e);
-  if (sc) schedule     = JSON.parse(sc);
-  if (dd) defaultDept  = dd;
-  if (lk) lockedMonths = JSON.parse(lk);
+  employees    = e  ? JSON.parse(e)  : [];
+  schedule     = sc ? JSON.parse(sc) : {};
+  defaultDept  = dd || DEFAULT_DEPT;
+  lockedMonths = lk ? JSON.parse(lk) : {};
 
   // Back-compat: migrate empUid → eid; default blank → '0'
   employees.forEach(emp => {
@@ -308,7 +347,85 @@ function load() {
   else    { const n = new Date(); curYear = n.getFullYear(); curMonth = n.getMonth() + 1; }
 
   // Persist any migrations applied above
-  if (e) localStorage.setItem('ss_emp', JSON.stringify(employees));
+  if (e) localStorage.setItem(_tplKey('ss_emp'), JSON.stringify(employees));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  TEMPLATE MANAGEMENT
+// ─────────────────────────────────────────────────────────────────────────────
+const _TPL_NAME_MAX = 50;
+
+function _validateTplName(name, excludeId) {
+  const clean = (name || '').trim().replace(/[\x00-\x1f]/g, '');
+  if (!clean) return { ok: false, error: '模板名称不能为空' };
+  if (clean.length > _TPL_NAME_MAX) return { ok: false, error: `名称不能超过 ${_TPL_NAME_MAX} 个字符` };
+  const dup = templates.some(t => t.id !== excludeId && t.name.trim().toLowerCase() === clean.toLowerCase());
+  if (dup) return { ok: false, error: '已存在同名模板' };
+  return { ok: true, name: clean };
+}
+
+function switchTemplate(id) {
+  if (id === currentTplId) return;
+  if (!templates.some(t => t.id === id)) return;
+  save();
+  currentTplId = id;
+  _saveTemplates();
+  _loadTemplateData();
+  _undoStack.length = 0;
+  _redoStack.length = 0;
+  _updateUndoButtons();
+  showHidden = false;
+  render();
+  if (typeof renderTemplateSwitcher === 'function') renderTemplateSwitcher();
+}
+
+function createTemplate(name) {
+  const v = _validateTplName(name);
+  if (!v.ok) { showToast(v.error, 3000); return false; }
+  const id = uid();
+  templates.push({ id, name: v.name });
+  save();
+  switchTemplate(id);
+  return true;
+}
+
+function renameTemplate(id, name) {
+  const v = _validateTplName(name, id);
+  if (!v.ok) { showToast(v.error, 3000); return false; }
+  const tpl = templates.find(t => t.id === id);
+  if (!tpl) return false;
+  tpl.name = v.name;
+  _saveTemplates();
+  if (typeof renderTemplateSwitcher === 'function') renderTemplateSwitcher();
+  return true;
+}
+
+async function deleteTemplate(id) {
+  if (templates.length <= 1) { showToast('至少需要保留一个模板', 3000); return; }
+  const tpl = templates.find(t => t.id === id);
+  if (!tpl) return;
+  const ok = await showConfirm({
+    title: '删除模板', variant: 'danger', okLabel: '确认删除',
+    msg: `确定删除模板「${tpl.name}」？所有员工和排班数据将被永久删除。`,
+    note: '此操作不可撤销。',
+  });
+  if (!ok) return;
+  // Remove per-template localStorage keys
+  _TPL_KEYS.forEach(key => localStorage.removeItem(key + '_' + id));
+  templates = templates.filter(t => t.id !== id);
+  if (currentTplId === id) {
+    currentTplId = templates[0].id;
+    _saveTemplates();
+    _loadTemplateData();
+    _undoStack.length = 0;
+    _redoStack.length = 0;
+    _updateUndoButtons();
+    showHidden = false;
+    render();
+  } else {
+    _saveTemplates();
+  }
+  if (typeof renderTemplateSwitcher === 'function') renderTemplateSwitcher();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
