@@ -386,7 +386,7 @@
     </div>
     <div class="dice-confirm-title">随机生成排班</div>
     <div class="dice-confirm-msg" id="dice-confirm-msg"></div>
-    <div class="dice-confirm-note">生成过程会自动验证所有规则，确保无违规。</div>
+    <div class="dice-confirm-note">生成过程会验证排班规则；人手不足导致的空缺会标记为违规。</div>
     <div class="dice-confirm-actions">
       <button class="dice-cancel-btn" onclick="_closeDiceConfirm()">取消</button>
       <button class="dice-ok-btn" onclick="_acceptDiceConfirm()">
@@ -404,7 +404,7 @@
     <div class="dice-loading">
       <div class="gen-spin"></div>
       <div class="dice-loading-title">正在生成排班…</div>
-      <div class="dice-loading-sub">自动验证所有规则，请稍候</div>
+      <div class="dice-loading-sub">正在验证排班与每日覆盖，请稍候</div>
     </div>
   </div>
 </div>
@@ -443,7 +443,7 @@
       </div>
       <div class="rule-item">
         <span class="rule-badge" style="background:#fff7ed;border:1px solid #fed7aa;color:#c2410c">5</span>
-        <span>人手不足时优先安排<strong>白班（8-16）</strong>、<strong>晚班（16-24）</strong>；人手充足时每班至少 <strong id="rules-min-per-shift"></strong> 人，且不超过 <strong>max(2, ⌈人数÷<span id="rules-shift-count"></span>⌉)</strong> 人</span>
+        <span>每天每班至少 <strong id="rules-min-per-shift"></strong> 人；人手不足时优先安排<strong>白班（8-16）</strong>、<strong>晚班（16-24）</strong>，未覆盖的班次会标记违规。每班不超过 <strong>max(2, ⌈人数÷<span id="rules-shift-count"></span>⌉)</strong> 人</span>
       </div>
       <div class="rule-item">
         <span class="rule-badge" style="background:#fef2f2;border:1px solid #fca5a5;color:#dc2626">6</span>

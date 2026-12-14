@@ -905,7 +905,7 @@ async function _runGenerator(year, month, D, emps) {
     // Rebalancing can change coverage, so check the final draft using the same
     // priority order and daily caps shown by the validator.
     for (let d = 1; d <= D && valid; d++) {
-      if (_getDayViolations(year, month, d).hasViol) valid = false;
+      if (_getDayViolations(year, month, d, true).hasViol) valid = false;
     }
     for (const emp of emps) schedule[emp.id] = bak[emp.id]; // always restore
 
@@ -960,6 +960,8 @@ async function _runGenerator(year, month, D, emps) {
 
   // ── Apply best draft found ─────────────────────────────────────────────
   if (bestDraft) {
+    const uncoveredDays = Array.from({ length: D }, (_, i) => i + 1).filter(d =>
+      CYCLE.some(s => !emps.some(emp => bestDraft[emp.id]?.[ds(year, month, d)] === s))).length;
     undoPush();
     for (const emp of emps) {
       if (!schedule[emp.id]) schedule[emp.id] = {};
@@ -973,7 +975,9 @@ async function _runGenerator(year, month, D, emps) {
     save();
     render();
     _setGenLoading(false);
-    showToast('排班已生成 ✓');
+    showToast(uncoveredDays
+      ? `排班已生成 ✓；${uncoveredDays} 天有未覆盖班次（已标记违规）`
+      : '排班已生成 ✓');
     return;
   }
 

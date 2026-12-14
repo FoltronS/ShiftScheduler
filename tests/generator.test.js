@@ -46,7 +46,12 @@ run(`
     }
     for (let d = 1; d <= days; d++) {
       context.day = d;
-      assert.equal(run(`_getDayViolations(${year}, ${month}, day).hasViol`), false, `${count} workers: ${year}-${month}-${d} has coverage violations`);
+      const working = run(`employees.filter(e => { const s = getShift(e.id, ds(${year}, ${month}, day)); return s && s !== 'off'; }).length`);
+      const dayCheck = run(`_getDayViolations(${year}, ${month}, day)`);
+      assert.equal(dayCheck.violations.length, Math.max(0, 3 - working),
+        `${count} workers: ${year}-${month}-${d} should flag every uncovered shift`);
+      assert.equal(run(`_getDayViolations(${year}, ${month}, day, true).hasViol`), false,
+        `${count} workers: ${year}-${month}-${d} violates available-worker priority`);
       assert.equal(run(`employees.every(e => !!getShift(e.id, ds(${year}, ${month}, day)))`), true);
     }
     const shiftTotals = run(`['night', 'day', 'evening'].map(s =>
@@ -65,6 +70,7 @@ run(`
       }
       assert.equal(shortDays.length, 4 * 8 - days,
         'only the mathematically unavoidable days should need shortage priority');
+      assert.match(context.lastToast, new RegExp(`${shortDays.length} 天有未覆盖班次`));
       if (days === 31) assert.ok(Math.max(...shiftTotals) - Math.min(...shiftTotals) <= 1,
         `four-worker shift totals should be nearly equal: ${shiftTotals}`);
     }

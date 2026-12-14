@@ -123,7 +123,7 @@ Click **复制 TSV** to copy the current month's schedule to the clipboard in ta
 Click **随机排班** to auto-generate a full month's schedule for all visible employees. A confirmation dialog shows before any data is overwritten.
 
 ### What the generator guarantees
-- All scheduling rules (1–6, see below) are satisfied
+- Employee rest, consecutive-shift, and shift-gap rules are satisfied; unavoidable coverage gaps are flagged
 - Rest days are spread across the month to keep shift coverage as even as staffing permits. When a day has fewer workers than shift types, 08:00–16:00 has first priority, then 16:00–00:00.
 - No shift type exceeds the per-day capacity limit
 - Each employee has exactly the required number of rest days
@@ -142,7 +142,7 @@ If the generator cannot find a valid schedule within 800 attempts it reports fai
 | 2 | After reaching the consecutive limit the next calendar day **must** be 休息 |
 | 3 | No more than **5 consecutive working days** (any mix of shift types) |
 | 4 | Exactly **8 rest days** per month |
-| 5 | Fill **08:00–16:00**, then **16:00–00:00**, then night when workers are fewer than shifts; with enough workers, every shift needs **≥ 1 worker**. No shift may exceed `max(2, ⌈employees ÷ shift_types⌉)` workers. |
+| 5 | Every shift needs **≥ 1 worker** each day. When staffing cannot cover all shifts, fill **08:00–16:00** and **16:00–00:00** first and flag the uncovered shift. No shift may exceed `max(2, ⌈employees ÷ shift_types⌉)` workers. |
 | 6 | The gap between consecutive work shifts must be **> 8 hours** (e.g. 晚班 → 夜班 on the next day is only 0 h — forbidden) |
 
 Rules 1–3 and 6 are checked across month boundaries (the tail of the previous month is read from saved data).

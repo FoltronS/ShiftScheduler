@@ -32,12 +32,17 @@ checkRestPattern([1, 5, 9, 13, 17, 21, 25, 29]); // no adjacent rest days
 checkRestPattern([1, 2, 6, 7, 11, 16, 21, 26]); // two separate pairs
 
 run('schedule = Object.fromEntries(employees.map(e => [e.id, {}]));');
+assert.equal(run('_getDayViolations(2026, 12, 1).hasViol'), true); // no worker assigned
+run("employees.forEach(e => { schedule[e.id][ds(2026, 12, 1)] = 'off'; });");
+assert.equal(run('_getDayViolations(2026, 12, 1).violations.length'), 3); // all shifts uncovered
+run('schedule = Object.fromEntries(employees.map(e => [e.id, {}]));');
 run("schedule.e0[ds(2026, 12, 1)] = 'night'; schedule.e1[ds(2026, 12, 1)] = 'night'; schedule.e2[ds(2026, 12, 1)] = 'day'; schedule.e3[ds(2026, 12, 1)] = 'evening'; schedule.e4[ds(2026, 12, 1)] = 'evening';");
 assert.equal(run('_getDayViolations(2026, 12, 1).hasViol'), false); // Tuesday, two night workers
 
 run('schedule = Object.fromEntries(employees.map(e => [e.id, {}]));');
 run("schedule.e0[ds(2026, 12, 1)] = 'day'; schedule.e1[ds(2026, 12, 1)] = 'evening';");
-assert.equal(run('_getDayViolations(2026, 12, 1).hasViol'), false); // two workers cover both priorities
+assert.equal(run('_getDayViolations(2026, 12, 1).violations[0].sid'), 'night'); // shortage is visible
+assert.equal(run('_getDayViolations(2026, 12, 1, true).hasViol'), false); // generator accepts priority coverage
 run("schedule.e1[ds(2026, 12, 1)] = 'night';");
 assert.equal(run('_getDayViolations(2026, 12, 1).violations[0].sid'), 'evening');
 run("delete schedule.e0[ds(2026, 12, 1)];");

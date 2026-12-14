@@ -156,7 +156,7 @@ function _coverageOrder() {
   ];
 }
 
-function _getDayViolations(year, month, d) {
+function _getDayViolations(year, month, d, allowShortage = false) {
   const date       = ds(year, month, d);
   const workShifts = SHIFTS.filter(s => s.id !== 'off');
   const vis        = visibleEmployees();   // only count what's shown on screen
@@ -165,7 +165,10 @@ function _getDayViolations(year, month, d) {
   const totalWorking = vis.filter(emp => {
     const s = getShift(emp.id, date); return s && s !== 'off';
   }).length;
-  const required = new Set(_coverageOrder().slice(0, totalWorking).map(s => s.id));
+  // The UI flags every uncovered shift. Generation may accept unavoidable
+  // shortages while still requiring its available workers to cover priorities.
+  const requiredCount = allowShortage ? Math.max(1, totalWorking) : workShifts.length;
+  const required = new Set(_coverageOrder().slice(0, requiredCount).map(s => s.id));
   workShifts.forEach(s => {
     const count   = vis.filter(emp => getShift(emp.id, date) === s.id).length;
     const minViol = required.has(s.id) && count < 1;
