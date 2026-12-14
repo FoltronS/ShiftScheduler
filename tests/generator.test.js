@@ -94,5 +94,31 @@ run(`
     assert.equal(coverage.filter(day => day.hasViol && !day.coverageWarning).length, 0,
       `seed ${startSeed} must not produce red days`);
   }
+  for (const startSeed of [0x12345678, 0xfedcba98, 0x10203040, 0x2468ace0]) {
+    seed = startSeed;
+    run(`employees = Array.from({ length: 4 }, (_, i) => ({ id: 'e' + i })); schedule = {};`);
+    context.lastToast = '';
+    await run('_runGenerator(2027, 1, 31, employees)');
+    assert.match(context.lastToast, /\u5df2\u751f\u6210/, `seed ${startSeed} should generate a schedule`);
+    const coverage = run(`Array.from({ length: 31 }, (_, i) => _getDayViolations(2027, 1, i + 1))`);
+    assert.equal(coverage.filter(day => day.hasViol && !day.coverageWarning).length, 0,
+      `seed ${startSeed} must not produce red days`);
+    assert.equal(coverage.filter(day => day.coverageWarning).length, 1,
+      `seed ${startSeed} should minimize amber days`);
+  }
+  for (const startSeed of [0x34567890, 0x789abcde, 0x10203040, 0xfedcba98, 0x2468ace0]) {
+    seed = startSeed;
+    run(`employees = Array.from({ length: 4 }, (_, i) => ({ id: 'e' + i })); schedule = {};`);
+    for (const [year, month, days] of [[2026, 12, 31], [2027, 1, 31], [2027, 2, 28]]) {
+      context.lastToast = '';
+      await run(`_runGenerator(${year}, ${month}, ${days}, employees)`);
+      assert.match(context.lastToast, /\u5df2\u751f\u6210/, `${year}-${month} should generate after the prior month`);
+      const coverage = run(`Array.from({ length: ${days} }, (_, i) => _getDayViolations(${year}, ${month}, i + 1))`);
+      assert.equal(coverage.filter(day => day.hasViol && !day.coverageWarning).length, 0,
+        `${year}-${month} must not produce red days`);
+      assert.equal(coverage.filter(day => day.coverageWarning).length, 32 - days,
+        `${year}-${month} should minimize amber days after the prior month`);
+    }
+  }
   console.log('Full-month generator and validation checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

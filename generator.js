@@ -197,6 +197,69 @@ function _genOffDays(year, month, D, budget, trailWork = 0) {
   return null;
 }
 
+// Build all workers' rest days together, so a valid choice for one worker
+// cannot leave another with an impossible forced pattern. The daily budget
+// fixes the minimum possible shortage days before shift assignment begins.
+function _genBalancedOffPattern(D, emps, budget, trailWork) {
+  const planned = Object.fromEntries(emps.map(emp => [emp.id, new Set()]));
+  const offCount = emps.map(() => 0);
+  const workRun = emps.map(emp => trailWork[emp.id]);
+  const offRun = emps.map(() => 0);
+  const offLimit = CONSEC_LIMITS.off || 99;
+  let nodes = 0;
+  const assign = d => {
+    if (d > D) return offCount.every(count => count === REST_DAYS_MONTH);
+    if (++nodes > 3000) return false;
+    const slots = budget[d];
+    const masks = [];
+    for (let mask = 0; mask < (1 << emps.length); mask++) {
+      let bits = 0;
+      for (let i = 0; i < emps.length; i++) bits += (mask >> i) & 1;
+      if (bits !== slots) continue;
+      let feasible = true;
+      let urgency = 0;
+      for (let i = 0; i < emps.length; i++) {
+        const rests = (mask >> i) & 1;
+        const count = offCount[i] + rests;
+        if (count > REST_DAYS_MONTH || count + D - d < REST_DAYS_MONTH ||
+            (rests ? offRun[i] + 1 > offLimit : workRun[i] + 1 > MAX_WORK_RUN)) {
+          feasible = false;
+          break;
+        }
+        if (rests) urgency += workRun[i] + (REST_DAYS_MONTH - offCount[i]) / (D - d + 1);
+      }
+      if (feasible) masks.push({ mask, score: urgency + Math.random() * 2 });
+    }
+    masks.sort((a, b) => b.score - a.score);
+    for (const { mask } of masks) {
+      const priorWork = workRun.slice();
+      const priorOff = offRun.slice();
+      for (let i = 0; i < emps.length; i++) {
+        if ((mask >> i) & 1) {
+          planned[emps[i].id].add(d);
+          offCount[i]++;
+          offRun[i]++;
+          workRun[i] = 0;
+        } else {
+          workRun[i]++;
+          offRun[i] = 0;
+        }
+      }
+      if (assign(d + 1)) return true;
+      for (let i = 0; i < emps.length; i++) {
+        if ((mask >> i) & 1) {
+          planned[emps[i].id].delete(d);
+          offCount[i]--;
+        }
+        workRun[i] = priorWork[i];
+        offRun[i] = priorOff[i];
+      }
+    }
+    return false;
+  };
+  return assign(1) ? planned : null;
+}
+
 // Check that the tail of a generated month doesn't make the next month impossible.
 // For each work shift type, at least one employee must still be able to start
 // month M+1 with that shift (considering Rule 1 consecutive limits and Rule 6 gaps
@@ -686,7 +749,10 @@ async function _runGenerator(year, month, D, emps) {
   const baseOffPerDay = Math.floor(totalRest / D);
   const extraOffDays = totalRest % D;
 
+  // Four workers have the tightest rest-day budget for three daily shifts.
+  const tightStaffing = emps.length === CYCLE.length + 1;
   const MAX_ATTEMPTS = 800;
+  const STRICT_ATTEMPTS = tightStaffing ? 400 : 200;
   _buildDOW(year, month, D, emps.length);
 
   let bestDraft = null;
@@ -709,29 +775,38 @@ async function _runGenerator(year, month, D, emps) {
     // Never relax so far that three of four workers can rest together.
     const relaxedCap = Math.max(emps.length - CYCLE.length, Math.ceil(totalRest / D));
     const offBudget = emps.length <= CYCLE.length ? null :
-      outerAtt < 200 ? evenBudget :
+      outerAtt < STRICT_ATTEMPTS ? evenBudget :
       relaxedCap * D >= totalRest
         ? Object.fromEntries(Array.from({ length: D }, (_, i) => [i + 1, relaxedCap]))
         : null;
 
     // ── Step 1: generate off-day pattern per employee ─────────────────────
+    const trailWork = {};
     for (const emp of emps) {
       // Count how many consecutive work days this employee had at the end of
       // the previous month so _genOffDays can respect Rule 3 across the boundary.
-      let trailWork = 0;
+      let trail = 0;
       for (let off = 1; off <= MAX_WORK_RUN; off++) {
         const {y, m, d: pd} = _offsetDay(year, month, 1, -off);
         const ps = getShift(emp.id, ds(y, m, pd));
-        if (ps && ps !== 'off') trailWork++;
+        if (ps && ps !== 'off') trail++;
         else break;
       }
+      trailWork[emp.id] = trail;
+    }
+    const plannedOffs = tightStaffing && outerAtt < STRICT_ATTEMPTS
+      ? _genBalancedOffPattern(D, emps, offBudget, trailWork)
+      : null;
+    if (tightStaffing && outerAtt < STRICT_ATTEMPTS && !plannedOffs) continue;
 
-      const offs = _genOffDays(year, month, D, offBudget, trailWork);
+    for (const emp of emps) {
+      const offs = plannedOffs ? plannedOffs[emp.id] :
+        _genOffDays(year, month, D, offBudget, trailWork[emp.id]);
       if (!offs) { ok = false; break; }
       draft[emp.id] = {};
       offs.forEach(d => {
         draft[emp.id][ds(year, month, d)] = 'off';
-        if (offBudget) offBudget[d]--;   // consume budget so later employees avoid this day
+        if (offBudget && !plannedOffs) offBudget[d]--; // planner's pattern already matches the budget
       });
     }
     if (!ok) continue;
@@ -940,6 +1015,7 @@ async function _runGenerator(year, month, D, emps) {
     // ── Step 4b: enforce ±2 balance across employees per shift type ──────
     const WS2 = SHIFTS.filter(s => s.id !== 'off').map(s => s.id);
     let maxDev = 0;
+    const individualCounts = Object.fromEntries(emps.map(emp => [emp.id, []]));
     for (const S of WS2) {
       const counts = emps.map(emp => {
         let c = 0;
@@ -948,6 +1024,7 @@ async function _runGenerator(year, month, D, emps) {
         }
         return c;
       });
+      counts.forEach((count, i) => individualCounts[emps[i].id].push(count));
       const mean = counts.reduce((a, b) => a + b, 0) / emps.length;
       const dev  = Math.max(...counts.map(c => Math.abs(c - mean)));
       if (dev > maxDev) maxDev = dev;
@@ -955,7 +1032,9 @@ async function _runGenerator(year, month, D, emps) {
 
     // Adaptive tolerance: try ±2 for the first 400 attempts, relax to ±3 after
     const tolerance = outerAtt < 400 ? 2 : 3;
-    if (maxDev > tolerance + 1e-9) continue;
+    if (maxDev > tolerance + 1e-9 ||
+        (emps.length >= 4 && Object.values(individualCounts).some(counts =>
+          Math.max(...counts) - Math.min(...counts) > 3))) continue;
 
     // Minimize hard coverage gaps, then amber shortage days, then overall
     // shift-total imbalance. Balanced totals alone can hide extra short days.
