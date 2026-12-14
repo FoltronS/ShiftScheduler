@@ -690,6 +690,8 @@ async function _runGenerator(year, month, D, emps) {
   _buildDOW(year, month, D, emps.length);
 
   let bestDraft = null;
+  let bestHardCoverageDays = Infinity;
+  let bestWarningDays = Infinity;
   let bestSpread = Infinity;
   let validCandidates = 0;
   for (let outerAtt = 0; outerAtt < MAX_ATTEMPTS; outerAtt++) {
@@ -899,6 +901,8 @@ async function _runGenerator(year, month, D, emps) {
     }
 
     let valid = true;
+    let hardCoverageDays = 0;
+    let warningDays = 0;
     for (const emp of emps) {
       const vr = _getViolations(emp.id, year, month);
       if (vr.consecViol.size || vr.weekViol.size || (vr.gapViol?.size || 0) > 0 || vr.rowViol) { valid = false; break; }
@@ -914,7 +918,15 @@ async function _runGenerator(year, month, D, emps) {
         valid = false;
         break;
       }
-      if (_getDayViolations(year, month, d, true).hasViol) valid = false;
+      if (_getDayViolations(year, month, d, true).hasViol) {
+        valid = false;
+        break;
+      }
+      const coverage = _getDayViolations(year, month, d);
+      if (coverage.hasViol) {
+        if (coverage.coverageWarning) warningDays++;
+        else hardCoverageDays++;
+      }
     }
     for (const emp of emps) schedule[emp.id] = bak[emp.id]; // always restore
 
@@ -945,9 +957,8 @@ async function _runGenerator(year, month, D, emps) {
     const tolerance = outerAtt < 400 ? 2 : 3;
     if (maxDev > tolerance + 1e-9) continue;
 
-    // Prefer schedules whose overall shift totals are closest. A shortage day
-    // with four workers cannot cover all three shifts, so its unavoidable gap
-    // is the number of extra rest days beyond one per calendar day.
+    // Minimize hard coverage gaps, then amber shortage days, then overall
+    // shift-total imbalance. Balanced totals alone can hide extra short days.
     const totals = WS2.map(s => emps.reduce((sum, emp) => {
       for (let d = 1; d <= D; d++) {
         if (draft[emp.id]?.[ds(year, month, d)] === s) sum++;
@@ -955,7 +966,11 @@ async function _runGenerator(year, month, D, emps) {
       return sum;
     }, 0));
     const spread = Math.max(...totals) - Math.min(...totals);
-    if (spread < bestSpread) {
+    if (hardCoverageDays < bestHardCoverageDays ||
+        (hardCoverageDays === bestHardCoverageDays && warningDays < bestWarningDays) ||
+        (hardCoverageDays === bestHardCoverageDays && warningDays === bestWarningDays && spread < bestSpread)) {
+      bestHardCoverageDays = hardCoverageDays;
+      bestWarningDays = warningDays;
       bestSpread = spread;
       bestDraft = {};
       for (const emp of emps) bestDraft[emp.id] = { ...draft[emp.id] };
@@ -964,7 +979,13 @@ async function _runGenerator(year, month, D, emps) {
     const idealSpread = emps.length <= WS2.length ? Infinity :
       emps.length === 4 ? Math.max(0, totalRest - D) :
       (emps.length * (D - REST_DAYS_MONTH)) % WS2.length === 0 ? 0 : 1;
-    if (spread <= idealSpread || validCandidates >= 60) break;
+    // At most one worker can rest on a fully covered four-worker day. Any
+    // excess rest slots force this many warning days, so it is a lower bound.
+    const minWarningDays = Math.max(0, totalRest - D * (emps.length - CYCLE.length));
+    const coverageOptimal = hardCoverageDays === 0 && warningDays === minWarningDays;
+    if ((coverageOptimal && spread <= idealSpread) ||
+        (validCandidates >= 60 && (emps.length <= CYCLE.length ||
+          (bestHardCoverageDays === 0 && bestWarningDays === minWarningDays)))) break;
   }
 
   // ── Apply best draft found ─────────────────────────────────────────────

@@ -80,5 +80,19 @@ run(`
         `four-worker shift totals should be nearly equal: ${shiftTotals}`);
     }
   }
+  // Different randomized starts must still find the four unavoidable shortage
+  // days in February, without trading amber warnings for red violations.
+  for (const startSeed of [0x12345678, 0xfedcba98]) {
+    seed = startSeed;
+    run(`employees = Array.from({ length: 4 }, (_, i) => ({ id: 'e' + i })); schedule = {};`);
+    context.lastToast = '';
+    await run('_runGenerator(2027, 2, 28, employees)');
+    assert.match(context.lastToast, /\u5df2\u751f\u6210/, `seed ${startSeed} should generate a schedule`);
+    const coverage = run(`Array.from({ length: 28 }, (_, i) => _getDayViolations(2027, 2, i + 1))`);
+    assert.equal(coverage.filter(day => day.coverageWarning).length, 4,
+      `seed ${startSeed} should minimize amber days`);
+    assert.equal(coverage.filter(day => day.hasViol && !day.coverageWarning).length, 0,
+      `seed ${startSeed} must not produce red days`);
+  }
   console.log('Full-month generator and validation checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
