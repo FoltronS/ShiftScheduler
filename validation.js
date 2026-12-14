@@ -173,9 +173,6 @@ function _getDayViolations(year, month, d) {
       violations.push({ rule: 5, sid: s.id, lbl: s.lbl, count, maxPS });
   });
 
-  // Rule 8 (soft): day shift ≤1 on Mon–Sat — generator optimises for this but
-  // violations are not surfaced in the UI since they are expected and acceptable.
-
   return { violations, hasViol: violations.length > 0 };
 }
 

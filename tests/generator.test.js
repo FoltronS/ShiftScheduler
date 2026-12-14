@@ -30,7 +30,7 @@ run(`
 `);
 
 (async () => {
-  for (const [count, year, month, days] of [[6, 2026, 12, 31], [4, 2026, 12, 31], [4, 2027, 1, 31]]) {
+  for (const [count, year, month, days] of [[6, 2026, 12, 31], [5, 2027, 1, 31], [4, 2026, 12, 31], [4, 2027, 1, 31], [4, 2027, 2, 28], [3, 2027, 1, 31]]) {
     run(`employees = Array.from({ length: ${count} }, (_, i) => ({ id: 'e' + i })); schedule = {};`);
     context.lastToast = '';
     await run(`_runGenerator(${year}, ${month}, ${days}, employees)`);
@@ -38,12 +38,22 @@ run(`
     for (const emp of run('employees')) {
       const result = run(`_getViolations('${emp.id}', ${year}, ${month})`);
       assert.equal(result.reasons.length, 0, `${emp.id} has employee-rule violations`);
+      const counts = run(`['night', 'day', 'evening'].map(s =>
+        Array.from({ length: ${days} }, (_, i) => getShift('${emp.id}', ds(${year}, ${month}, i + 1)))
+          .filter(shift => shift === s).length)`);
+      if (count >= 4) assert.ok(Math.max(...counts) - Math.min(...counts) <= 3,
+        `${count} workers: ${emp.id} has an uneven shift mix: ${counts}`);
     }
     for (let d = 1; d <= days; d++) {
       context.day = d;
       assert.equal(run(`_getDayViolations(${year}, ${month}, day).hasViol`), false, `${count} workers: ${year}-${month}-${d} has coverage violations`);
       assert.equal(run(`employees.every(e => !!getShift(e.id, ds(${year}, ${month}, day)))`), true);
     }
+    const shiftTotals = run(`['night', 'day', 'evening'].map(s =>
+      employees.reduce((sum, e) => sum + Array.from({ length: ${days} }, (_, i) =>
+        getShift(e.id, ds(${year}, ${month}, i + 1)) === s ? 1 : 0).reduce((a, b) => a + b, 0), 0))`);
+    if (count >= 5) assert.ok(Math.max(...shiftTotals) - Math.min(...shiftTotals) <= 1,
+      `${count}-worker shift totals should be nearly equal: ${shiftTotals}`);
     if (count === 4) {
       const shortDays = run(`Array.from({ length: ${days} }, (_, i) => i + 1).filter(d =>
         employees.filter(e => { const s = getShift(e.id, ds(${year}, ${month}, d)); return s && s !== 'off'; }).length === 2)`);
@@ -53,6 +63,10 @@ run(`
         assert.equal(run(`employees.filter(e => getShift(e.id, ds(${year}, ${month}, day)) === 'day').length`), 1);
         assert.equal(run(`employees.filter(e => getShift(e.id, ds(${year}, ${month}, day)) === 'evening').length`), 1);
       }
+      assert.equal(shortDays.length, 4 * 8 - days,
+        'only the mathematically unavoidable days should need shortage priority');
+      if (days === 31) assert.ok(Math.max(...shiftTotals) - Math.min(...shiftTotals) <= 1,
+        `four-worker shift totals should be nearly equal: ${shiftTotals}`);
     }
   }
   console.log('Full-month generator and validation checks passed.');

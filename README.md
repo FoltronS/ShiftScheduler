@@ -124,7 +124,7 @@ Click **随机排班** to auto-generate a full month's schedule for all visible 
 
 ### What the generator guarantees
 - All scheduling rules (1–6, see below) are satisfied
-- When staff are short, the 08:00–16:00 shift has first priority, then 16:00–00:00; night coverage follows when enough workers are available
+- Rest days are spread across the month to keep shift coverage as even as staffing permits. When a day has fewer workers than shift types, 08:00–16:00 has first priority, then 16:00–00:00.
 - No shift type exceeds the per-day capacity limit
 - Each employee has exactly the required number of rest days
 - Per-shift-type counts are balanced across employees within **±2 days** of the cross-employee mean when possible; after 400 attempts, the generator allows **±3 days**

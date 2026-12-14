@@ -497,13 +497,51 @@ function _rebalanceIndividual(draft, emps, year, month, D) {
   }
 }
 
+// Move surplus assignments between shift types without changing rest days or
+// removing the last worker from a shift on any day.
+function _rebalanceGlobal(draft, emps, year, month, D) {
+  const WS = SHIFTS.filter(s => s.id !== 'off').map(s => s.id);
+  const totals = Object.fromEntries(WS.map(s => [s, 0]));
+  const personal = Object.fromEntries(emps.map(e =>
+    [e.id, Object.fromEntries(WS.map(s => [s, 0]))]));
+  for (const emp of emps) for (let d = 1; d <= D; d++) {
+    const s = draft[emp.id]?.[ds(year, month, d)];
+    if (s in totals) { totals[s]++; personal[emp.id][s]++; }
+  }
+
+  for (let iter = 0; iter < D * emps.length; iter++) {
+    let changed = false;
+    const overs = [...WS].sort((a, b) => totals[b] - totals[a]);
+    const unders = [...WS].sort((a, b) => totals[a] - totals[b]);
+    outer: for (const over of overs) for (const under of unders) {
+      if (totals[over] - totals[under] <= 1) continue;
+      const days = _shuffle(Array.from({ length: D }, (_, i) => i + 1));
+      for (const d of days) {
+        const date = ds(year, month, d);
+        const from = emps.filter(e => draft[e.id]?.[date] === over);
+        if (from.length <= 1) continue;
+        if (emps.filter(e => draft[e.id]?.[date] === under).length >= _shiftDayCap()) continue;
+        from.sort((a, b) =>
+          (personal[b.id][over] - personal[b.id][under]) -
+          (personal[a.id][over] - personal[a.id][under]));
+        for (const emp of from) {
+          if (!_trySetShift(draft, emp.id, year, month, D, d, under)) continue;
+          totals[over]--; totals[under]++;
+          personal[emp.id][over]--; personal[emp.id][under]++;
+          changed = true;
+          break outer;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+}
+
 // Iterative local-search repair to satisfy Rule 5 across all days.
-// Priority: (1) fill available shifts in coverage order, (2) enforce caps,
-// (3) nudge evening higher when staffing permits.
+// Shortage priority applies only when fewer workers are available than shifts.
 function _balanceRule4(draft, emps, year, month, D) {
   const WS    = SHIFTS.filter(s => s.id !== 'off').map(s => s.id);
   const coverageOrder = _coverageOrder().map(s => s.id);
-  const maxPS = _maxPerShift(emps.length);   // scales with team size
 
   // Per-employee shift counts — updated as swaps are made so candidate sorting
   // always reflects the current draft, preventing one employee from accumulating
@@ -517,10 +555,6 @@ function _balanceRule4(draft, emps, year, month, D) {
     }
   }
 
-  // Sort candidates: prefer the employee with fewest assignments of `targetShift`
-  // (most under-quota first), so coverage fixes don't pile one shift onto one person.
-  const byFewest = (ids, targetShift) =>
-    [...ids].sort((a, b) => empCnt[a][targetShift] - empCnt[b][targetShift]);
   // Sort donors: prefer the employee with most assignments of `fromShift` (most over-quota first)
   const byMost = (ids, fromShift) =>
     [...ids].sort((a, b) => empCnt[b][fromShift] - empCnt[a][fromShift]);
@@ -585,39 +619,6 @@ function _balanceRule4(draft, emps, year, month, D) {
         }
       }
 
-      // ── Fix 3 (soft): day shift prefers ≤1 worker on Mon–Sat ────────────
-      // Best-effort only; does not set anyViol so failure doesn't retry the whole draft.
-      if (_DOW[d] >= 1 && _DOW[d] <= 6 && cnt['day'] > 1) {
-        for (const to of ['evening', 'night']) {
-          if (cnt[to] === undefined) continue;
-          if (cnt[to] >= _shiftDayCap()) continue;
-          for (const eid of byFewest(by['day'], to)) {
-            if (_trySetShift(draft, eid, year, month, D, d, to)) {
-              cnt[to]++; cnt['day']--;
-              by[to].push(eid); by['day'] = by['day'].filter(e => e !== eid);
-              empCnt[eid][to]++; empCnt[eid]['day']--;
-              break;
-            }
-          }
-          if (cnt['day'] <= 1) break;
-        }
-      }
-
-      // ── Bonus: nudge evening toward maxPS workers when capacity allows ────
-      if (cnt.evening < maxPS && total >= WS.length) {
-        for (const from of WS.filter(s => s !== 'evening')) {
-          if (cnt[from] <= 1) continue;
-          for (const eid of byFewest(by[from], 'evening')) {
-            if (_trySetShift(draft, eid, year, month, D, d, 'evening')) {
-              cnt.evening++; cnt[from]--;
-              by.evening.push(eid); by[from] = by[from].filter(e => e !== eid);
-              empCnt[eid]['evening']++; empCnt[eid][from]--;
-              break;
-            }
-          }
-          if (cnt.evening >= maxPS) break;
-        }
-      }
     }
 
     if (!anyViol) return true;
@@ -679,15 +680,18 @@ async function _runGenerator(year, month, D, emps) {
 
   const CYCLE = SHIFTS.filter(s => s.id !== 'off').map(s => s.id);  // derived from config
 
-  // Per-day off budget: ensures every day keeps ≥3 workers available.
-  // maxOffPerDay = emps - 3; if budget is insufficient (too few employees), skip constraint.
-  const maxOffPerDay  = emps.length - 3;
-  const budgetFeasible = maxOffPerDay >= 1 && (maxOffPerDay * D) >= (emps.length * 8);
+  // Spread rest days as evenly as possible. This minimizes days with too few
+  // workers to cover every shift; only those days use the shortage priority.
+  const totalRest = emps.length * REST_DAYS_MONTH;
+  const baseOffPerDay = Math.floor(totalRest / D);
+  const extraOffDays = totalRest % D;
 
   const MAX_ATTEMPTS = 800;
   _buildDOW(year, month, D, emps.length);
 
   let bestDraft = null;
+  let bestSpread = Infinity;
+  let validCandidates = 0;
   for (let outerAtt = 0; outerAtt < MAX_ATTEMPTS; outerAtt++) {
     // Yield every 20 attempts to keep the loading animation alive without
     // paying the ~4ms browser timer floor on every single attempt.
@@ -695,10 +699,17 @@ async function _runGenerator(year, month, D, emps) {
     const draft = {};
     let ok = true;
 
-    // Shared off budget, reset each attempt (mutated as employees are assigned)
-    const offBudget = budgetFeasible
-      ? Object.fromEntries(Array.from({ length: D }, (_, i) => [i + 1, maxOffPerDay]))
-      : null;
+    // Shared off budget, reset each attempt (mutated as employees are assigned).
+    // Randomize which days receive the unavoidable extra rest slot.
+    const extraDays = _shuffle(Array.from({ length: D }, (_, i) => i + 1));
+    const evenBudget = Object.fromEntries(Array.from({ length: D }, (_, i) =>
+      [i + 1, baseOffPerDay + (extraDays.indexOf(i + 1) < extraOffDays ? 1 : 0)]));
+    const relaxedCap = emps.length - CYCLE.length;
+    const offBudget = emps.length <= CYCLE.length ? null :
+      outerAtt < 200 ? evenBudget :
+      relaxedCap * D >= totalRest
+        ? Object.fromEntries(Array.from({ length: D }, (_, i) => [i + 1, relaxedCap]))
+        : null;
 
     // ── Step 1: generate off-day pattern per employee ─────────────────────
     for (const emp of emps) {
@@ -870,6 +881,7 @@ async function _runGenerator(year, month, D, emps) {
     // shift for a given day (coverage constraint).  Swapping two employees on
     // the SAME day keeps coverage unchanged, bypassing that constraint.
     _rebalanceCrossEmployee(draft, emps, year, month, D);
+    _rebalanceGlobal(draft, emps, year, month, D);
 
     // ── Step 4: validate Rules 1–3 via existing per-employee validator ─────
     // Temporarily load draft into schedule so _getViolations can read it
@@ -924,10 +936,26 @@ async function _runGenerator(year, month, D, emps) {
     const tolerance = outerAtt < 400 ? 2 : 3;
     if (maxDev > tolerance + 1e-9) continue;
 
-    // Tolerance achieved — save and stop
-    bestDraft = {};
-    for (const emp of emps) bestDraft[emp.id] = { ...draft[emp.id] };
-    break;
+    // Prefer schedules whose overall shift totals are closest. A shortage day
+    // with four workers cannot cover all three shifts, so its unavoidable gap
+    // is the number of extra rest days beyond one per calendar day.
+    const totals = WS2.map(s => emps.reduce((sum, emp) => {
+      for (let d = 1; d <= D; d++) {
+        if (draft[emp.id]?.[ds(year, month, d)] === s) sum++;
+      }
+      return sum;
+    }, 0));
+    const spread = Math.max(...totals) - Math.min(...totals);
+    if (spread < bestSpread) {
+      bestSpread = spread;
+      bestDraft = {};
+      for (const emp of emps) bestDraft[emp.id] = { ...draft[emp.id] };
+    }
+    validCandidates++;
+    const idealSpread = emps.length <= WS2.length ? Infinity :
+      emps.length === 4 ? Math.max(0, totalRest - D) :
+      (emps.length * (D - REST_DAYS_MONTH)) % WS2.length === 0 ? 0 : 1;
+    if (spread <= idealSpread || validCandidates >= 60) break;
   }
 
   // ── Apply best draft found ─────────────────────────────────────────────
