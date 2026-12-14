@@ -70,6 +70,10 @@ run(`
       }
       assert.equal(shortDays.length, 4 * 8 - days,
         'only the mathematically unavoidable days should need shortage priority');
+      for (const d of shortDays) {
+        context.day = d;
+        assert.equal(run(`_getDayViolations(${year}, ${month}, day).coverageWarning`), true);
+      }
       assert.match(context.lastToast, new RegExp(`${shortDays.length} 天有未覆盖班次`));
       if (days === 31) assert.ok(Math.max(...shiftTotals) - Math.min(...shiftTotals) <= 1,
         `four-worker shift totals should be nearly equal: ${shiftTotals}`);

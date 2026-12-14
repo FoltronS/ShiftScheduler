@@ -176,7 +176,14 @@ function _getDayViolations(year, month, d, allowShortage = false) {
       violations.push({ rule: 5, sid: s.id, lbl: s.lbl, count, maxPS });
   });
 
-  return { violations, hasViol: violations.length > 0 };
+  const expectedMinWorkers = Math.min(workShifts.length,
+    Math.max(0, vis.length - Math.ceil(vis.length * REST_DAYS_MONTH / dim(year, month))));
+  const shortagePriority = new Set(_coverageOrder().slice(0, totalWorking).map(s => s.id));
+  const coverageWarning = violations.length > 0 &&
+    totalWorking >= expectedMinWorkers && totalWorking < workShifts.length &&
+    violations.length === workShifts.length - totalWorking &&
+    violations.every(v => v.count === 0 && !shortagePriority.has(v.sid));
+  return { violations, hasViol: violations.length > 0, coverageWarning };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -190,8 +197,12 @@ function _updateViolationBtn() {
     return vr && (vr.consecViol.size > 0 || vr.weekViol.size > 0 || (vr.gapViol?.size || 0) > 0 || vr.rowViol);
   }).length;
   const dayCount = Object.values(_lastDayViol).filter(dv => dv.hasViol).length;
+  const hardDayCount = Object.values(_lastDayViol).filter(dv => dv.hasViol && !dv.coverageWarning).length;
   const total    = empCount + dayCount;
   btn.style.display = total > 0 ? '' : 'none';
+  btn.classList.toggle('coverage-only', dayCount > 0 && empCount === 0 && hardDayCount === 0);
+  btn.title = empCount > 0 || hardDayCount > 0
+    ? '查看本月排班违规与班次覆盖提醒' : '查看本月班次覆盖提醒';
   const badge = btn.querySelector('.viol-btn-count');
   if (badge) badge.textContent = total;
 }
@@ -206,17 +217,18 @@ function openViolationsModal() {
     2:   { bg: '#fef2f2', bd: '#fca5a5', cl: '#dc2626', lb: '规则 2'  },
     3:   { bg: '#fefce8', bd: '#fde047', cl: '#a16207', lb: '规则 3'  },
     4:   { bg: '#fdf4ff', bd: '#e9d5ff', cl: '#7e22ce', lb: '规则 4'  },
-    5:   { bg: '#fff7ed', bd: '#fed7aa', cl: '#c2410c', lb: '规则 5'  },
+    5:   { bg: '#fef2f2', bd: '#fca5a5', cl: '#dc2626', lb: '规则 5'  },
+    coverage: { bg: '#fffbeb', bd: '#fbbf24', cl: '#b45309', lb: '覆盖提醒' },
     6:   { bg: '#fef2f2', bd: '#fca5a5', cl: '#dc2626', lb: '规则 6'  },
   };
 
-  function rBadge(rule) {
-    const s = RS[rule] || RS[1];
+  function rBadge(rule, coverageWarning = false) {
+    const s = coverageWarning ? RS.coverage : RS[rule] || RS[1];
     return '<span class="viol-rule-badge" style="background:' + s.bg +
            ';border-color:' + s.bd + ';color:' + s.cl + '">' + s.lb + '</span>';
   }
-  function rRow(rule, text) {
-    return '<div class="viol-reason-row">' + rBadge(rule) +
+  function rRow(rule, text, coverageWarning = false) {
+    return '<div class="viol-reason-row">' + rBadge(rule, coverageWarning) +
            '<span class="viol-reason-text">' + esc(text) + '</span></div>';
   }
   function empBlock(title, rows) {
@@ -237,7 +249,7 @@ function openViolationsModal() {
       } else {
         text = v.lbl + '：' + v.count + ' 人（上限 ' + v.maxPS + ' 人）';
       }
-      return rRow(v.rule || 4, text);
+      return rRow(v.rule || 4, text, dv.coverageWarning);
     }).join('');
     dayBlocks.push(empBlock(curMonth + '月' + d + '日', rows));
   }
@@ -256,14 +268,14 @@ function openViolationsModal() {
     h = '<div class="viol-empty">本月暂无违规</div>';
   } else {
     if (dayBlocks.length > 0) {
-      if (empBlocks.length > 0) h += '<div class="viol-section-title">每日班次配置（规则 5）</div>';
+      if (empBlocks.length > 0) h += '<div class="viol-section-title">每日班次覆盖提醒</div>';
       h += dayBlocks.join('');
     }
     if (empBlocks.length > 0) {
       if (dayBlocks.length > 0) h += '<div class="viol-section-title">员工排班（规则 1–4）</div>';
       h += empBlocks.join('');
     }
-    h += '<div class="viol-footer-note">共 ' + (dayBlocks.length + empBlocks.length) + ' 项违规</div>';
+    h += '<div class="viol-footer-note">共 ' + (dayBlocks.length + empBlocks.length) + ' 项提醒或违规</div>';
   }
 
   document.getElementById('viol-body').innerHTML = h;

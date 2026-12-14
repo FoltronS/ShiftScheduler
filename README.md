@@ -145,6 +145,8 @@ If the generator cannot find a valid schedule within 800 attempts it reports fai
 | 5 | Every shift needs **≥ 1 worker** each day. When staffing cannot cover all shifts, fill **08:00–16:00** and **16:00–00:00** first and flag the uncovered shift. No shift may exceed `max(2, ⌈employees ÷ shift_types⌉)` workers. |
 | 6 | The gap between consecutive work shifts must be **> 8 hours** (e.g. 晚班 → 夜班 on the next day is only 0 h — forbidden) |
 
+Coverage gaps caused by the available staffing and eight-day rest requirement appear in amber. Avoidable gaps, such as an all-rest day or assigning the wrong shift on a short-staffed day, remain red.
+
 Rules 1–3 and 6 are checked across month boundaries (the tail of the previous month is read from saved data).
 
 Violations are highlighted on the grid and counted in the **⚠ violations button** in the controls bar. Click it to open a detailed breakdown.

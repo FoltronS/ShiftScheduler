@@ -42,7 +42,13 @@ assert.equal(run('_getDayViolations(2026, 12, 1).hasViol'), false); // Tuesday, 
 run('schedule = Object.fromEntries(employees.map(e => [e.id, {}]));');
 run("schedule.e0[ds(2026, 12, 1)] = 'day'; schedule.e1[ds(2026, 12, 1)] = 'evening';");
 assert.equal(run('_getDayViolations(2026, 12, 1).violations[0].sid'), 'night'); // shortage is visible
+assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), false); // five workers can cover all shifts
 assert.equal(run('_getDayViolations(2026, 12, 1, true).hasViol'), false); // generator accepts priority coverage
+run('employees = employees.slice(0, 4);');
+assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), true); // four-worker shortage
+run("schedule.e0[ds(2026, 12, 1)] = 'night';");
+assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), false); // wrong priority is avoidable
+run("schedule.e0[ds(2026, 12, 1)] = 'day';");
 run("schedule.e1[ds(2026, 12, 1)] = 'night';");
 assert.equal(run('_getDayViolations(2026, 12, 1).violations[0].sid'), 'evening');
 run("delete schedule.e0[ds(2026, 12, 1)];");

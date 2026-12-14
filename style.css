@@ -717,6 +717,13 @@ thead .c-name { z-index: 30; background: var(--th-bg); left: 0; }
   transition: background .15s;
 }
 .ctrl-warn-btn:hover { background: #fee2e2; }
+.ctrl-warn-btn.coverage-only {
+  border-color: #fbbf24;
+  background: #fffbeb;
+  color: #b45309;
+}
+.ctrl-warn-btn.coverage-only:hover { background: #fef3c7; }
+.ctrl-warn-btn.coverage-only .viol-btn-count { background: #d97706; }
 .viol-btn-count {
   min-width: 17px;
   height: 17px;
@@ -834,12 +841,15 @@ thead .c-name { z-index: 30; background: var(--th-bg); left: 0; }
   padding: 4px 2px 2px;
 }
 
-/* ── RULE 4 — violated day column header ────────────────────── */
+/* Avoidable coverage gaps are red; staffing shortages are amber. */
 th.dh.viol-day {
   background: #fef2f2 !important;
 }
 th.dh.viol-day .dh-num { color: #dc2626; font-weight: 800; }
 th.dh.viol-day .dh-wd  { color: #ef4444; }
+th.dh.viol-day.coverage-warning { background: #fffbeb !important; }
+th.dh.viol-day.coverage-warning .dh-num { color: #b45309; }
+th.dh.viol-day.coverage-warning .dh-wd { color: #d97706; }
 
 /* shift badge */
 .badge {

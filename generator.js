@@ -976,7 +976,7 @@ async function _runGenerator(year, month, D, emps) {
     render();
     _setGenLoading(false);
     showToast(uncoveredDays
-      ? `排班已生成 ✓；${uncoveredDays} 天有未覆盖班次（已标记违规）`
+      ? `排班已生成 ✓；${uncoveredDays} 天有未覆盖班次（已标记）`
       : '排班已生成 ✓');
     return;
   }

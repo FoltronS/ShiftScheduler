@@ -62,7 +62,7 @@ function renderGrid() {
     const dvTip = dv?.hasViol ? esc(dv.violations.map(v =>
       v.count < 1 ? `${v.lbl}：0人（需至少1人）` : `${v.lbl}：${v.count}人（上限${v.maxPS}人）`
     ).join('\n')) : '';
-    th += `<th class="dh${we?' wknd':''}${dv?.hasViol?' viol-day':''}" data-day="${d}"${dvTip?` title="${dvTip}"`:''}>
+    th += `<th class="dh${we?' wknd':''}${dv?.hasViol?' viol-day':''}${dv?.coverageWarning?' coverage-warning':''}" data-day="${d}"${dvTip?` title="${dvTip}"`:''}>
       <div class="dh-num">${d}</div>
       <div class="dh-wd">${WDAYS[wday(curYear, curMonth, d)]}</div>
     </th>`;
@@ -190,6 +190,7 @@ function updateCells() {
     const d  = parseInt(th.dataset.day, 10);
     const dv = _dayViol[d];
     th.classList.toggle('viol-day', !!(dv && dv.hasViol));
+    th.classList.toggle('coverage-warning', !!dv?.coverageWarning);
     if (dv?.hasViol) {
       th.title = dv.violations.map(v =>
         v.count < 1 ? `${v.lbl}：0人（需至少1人）` : `${v.lbl}：${v.count}人（上限${v.maxPS}人）`
