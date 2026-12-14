@@ -704,7 +704,8 @@ async function _runGenerator(year, month, D, emps) {
     const extraDays = _shuffle(Array.from({ length: D }, (_, i) => i + 1));
     const evenBudget = Object.fromEntries(Array.from({ length: D }, (_, i) =>
       [i + 1, baseOffPerDay + (extraDays.indexOf(i + 1) < extraOffDays ? 1 : 0)]));
-    const relaxedCap = emps.length - CYCLE.length;
+    // Never relax so far that three of four workers can rest together.
+    const relaxedCap = Math.max(emps.length - CYCLE.length, Math.ceil(totalRest / D));
     const offBudget = emps.length <= CYCLE.length ? null :
       outerAtt < 200 ? evenBudget :
       relaxedCap * D >= totalRest
@@ -905,6 +906,14 @@ async function _runGenerator(year, month, D, emps) {
     // Rebalancing can change coverage, so check the final draft using the same
     // priority order and daily caps shown by the validator.
     for (let d = 1; d <= D && valid; d++) {
+      const working = emps.filter(emp => {
+        const s = draft[emp.id]?.[ds(year, month, d)];
+        return s && s !== 'off';
+      }).length;
+      if (emps.length >= 4 && working < Math.min(CYCLE.length, emps.length - relaxedCap)) {
+        valid = false;
+        break;
+      }
       if (_getDayViolations(year, month, d, true).hasViol) valid = false;
     }
     for (const emp of emps) schedule[emp.id] = bak[emp.id]; // always restore

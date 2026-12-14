@@ -47,6 +47,7 @@ run(`
     for (let d = 1; d <= days; d++) {
       context.day = d;
       const working = run(`employees.filter(e => { const s = getShift(e.id, ds(${year}, ${month}, day)); return s && s !== 'off'; }).length`);
+      if (count === 4) assert.ok(working >= 2, `${year}-${month}-${d} must have at least two workers`);
       const dayCheck = run(`_getDayViolations(${year}, ${month}, day)`);
       assert.equal(dayCheck.violations.length, Math.max(0, 3 - working),
         `${count} workers: ${year}-${month}-${d} should flag every uncovered shift`);

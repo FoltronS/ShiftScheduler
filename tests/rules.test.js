@@ -46,6 +46,9 @@ assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), false); // f
 assert.equal(run('_getDayViolations(2026, 12, 1, true).hasViol'), false); // generator accepts priority coverage
 run('employees = employees.slice(0, 4);');
 assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), true); // four-worker shortage
+run("delete schedule.e1[ds(2026, 12, 1)];");
+assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), false); // one worker is avoidable
+run("schedule.e1[ds(2026, 12, 1)] = 'evening';");
 run("schedule.e0[ds(2026, 12, 1)] = 'night';");
 assert.equal(run('_getDayViolations(2026, 12, 1).coverageWarning'), false); // wrong priority is avoidable
 run("schedule.e0[ds(2026, 12, 1)] = 'day';");
