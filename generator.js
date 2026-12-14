@@ -8,32 +8,28 @@ function _randInt(lo, hi) { return lo + Math.floor(Math.random() * (hi - lo + 1)
 // Precomputed day-of-week lookup: _DOW[d] = 0(Sun)..6(Sat).
 // Rebuilt at the start of each generation run via _buildDOW().
 let _DOW = null;
-let _nightCapDay = null;   // _nightCapDay[d] = true if night is capped at 1 on day d
 let _cachedMaxPS = 2;
 
 function _buildDOW(year, month, D, empCount) {
   _DOW = new Array(D + 1);
-  _nightCapDay = new Array(D + 1);
   _cachedMaxPS = _maxPerShift(empCount);
   for (let d = 1; d <= D; d++) {
     _DOW[d] = new Date(year, month - 1, d).getDay();
-    _nightCapDay[d] = _DOW[d] >= 2 && _DOW[d] <= 6;  // Tue-Sat
   }
 }
 
-// Effective per-shift cap for a specific day (uses precomputed lookup).
-function _shiftDayCap(shiftId, year, month, d, empCount) {
-  if (shiftId === 'night' && _nightCapDay && _nightCapDay[d]) return 1;
+// Current daily cap for any work shift.
+function _shiftDayCap() {
   return _cachedMaxPS;
 }
 
-// Pre-allocate exactly one night worker per day (guarantees Rule 7 by construction).
+// Pre-allocate a night worker where possible to help satisfy daily coverage.
 // Processes days left-to-right, tracking each employee's previous work shift so
 // only employees whose previous day was off or night are eligible (day→night and
-// evening→night both violate Rule 6).  Returns { dayNum → empId } or null if any
-// Tue-Sat day has zero eligible workers (caller should retry with new off patterns).
+// evening→night both violate Rule 6). Other employees may also receive night shifts.
 function _preAllocateNight(draft, emps, year, month, D) {
   const nightLim = CONSEC_LIMITS['night'] || 3;
+  const workShiftCount = SHIFTS.filter(s => s.id !== 'off').length;
 
   // Previous work shift per employee (null = off/no-work = night-eligible)
   const prevWork = {};
@@ -62,23 +58,23 @@ function _preAllocateNight(draft, emps, year, month, D) {
 
   for (let d = 1; d <= D; d++) {
     const date = ds(year, month, d);
+    const available = emps.filter(emp => draft[emp.id][date] !== 'off').length;
 
-    // Find employees eligible for night on day d
+    // Leave short-staffed days for higher-priority day and evening coverage.
     const eligible = [];
-    for (const emp of emps) {
-      if (draft[emp.id][date] === 'off') continue;
-      // Rule 6: previous work shift must allow transition to night
-      if (prevWork[emp.id] && _restHours(prevWork[emp.id], 'night') <= MIN_SHIFT_GAP) continue;
-      // Rule 1: consecutive night limit
-      if (nightStreak[emp.id] >= nightLim) continue;
-      // Rule 2: if this would reach the limit and next day is work, skip
-      if (nightStreak[emp.id] + 1 >= nightLim && d < D &&
-          draft[emp.id][ds(year, month, d + 1)] !== 'off') continue;
-      eligible.push(emp);
+    if (available >= workShiftCount) {
+      for (const emp of emps) {
+        if (draft[emp.id][date] === 'off') continue;
+        // Rule 6: previous work shift must allow transition to night
+        if (prevWork[emp.id] && _restHours(prevWork[emp.id], 'night') <= MIN_SHIFT_GAP) continue;
+        // Rule 1: consecutive night limit
+        if (nightStreak[emp.id] >= nightLim) continue;
+        // Rule 2: if this would reach the limit and next day is work, skip
+        if (nightStreak[emp.id] + 1 >= nightLim && d < D &&
+            draft[emp.id][ds(year, month, d + 1)] !== 'off') continue;
+        eligible.push(emp);
+      }
     }
-
-    // Tue-Sat: must have exactly 1 night worker (Rule 7 hard cap)
-    if (_nightCapDay[d] && eligible.length === 0) return null;
 
     if (eligible.length > 0) {
       // Pick the employee with fewest night assignments; random among ties
@@ -117,7 +113,7 @@ function _shuffle(arr) {
   return arr;
 }
 
-// Returns a Set<dayNumber> of off days for one employee, satisfying Rules 1-3.
+// Returns a Set<dayNumber> of off days for one employee, satisfying Rules 1-4.
 // `budget` is an optional {dayNum: remainingCapacity} object; days with budget=0 are skipped.
 // `trailWork` is the number of consecutive work days already at the end of the previous month;
 // used to detect cross-month Rule 3 violations at the start of the generated pattern.
@@ -126,30 +122,11 @@ function _genOffDays(year, month, D, budget, trailWork = 0) {
   for (let att = 0; att < 400; att++) {
     const offs = new Set();
 
-    // One pair of exactly-2 consecutive off days (budget-aware)
-    const pairPool = [];
-    for (let d = 1; d < D; d++) {
-      if (!budget || ((budget[d] || 0) > 0 && (budget[d + 1] || 0) > 0)) pairPool.push(d);
-    }
-    if (pairPool.length === 0) return null;
-    // Prefer weekday pairs (keeps both days of the pair off weekends)
-    let p;
-    if (_DOW) {
-      const wdPairs = pairPool.filter(d => _DOW[d] !== 0 && _DOW[d] !== 6 &&
-                                           _DOW[d + 1] !== 0 && _DOW[d + 1] !== 6);
-      const src = wdPairs.length > 0 ? wdPairs : pairPool;
-      p = src[_randInt(0, src.length - 1)];
-    } else {
-      p = pairPool[_randInt(0, pairPool.length - 1)];
-    }
-    offs.add(p); offs.add(p + 1);
-
-    // Pool: days not adjacent to the pair AND within budget
-    // Weekdays appear 3× so they're much more likely to be picked as off days,
-    // keeping more workers available on weekends (soft preference).
+    // Pick any eight rest days within the shared staffing budget. Weekdays are
+    // favoured so more workers remain available on weekends.
     const pool = [];
     for (let d = 1; d <= D; d++) {
-      if ((d < p - 1 || d > p + 2) && (!budget || (budget[d] || 0) > 0)) {
+      if (!budget || (budget[d] || 0) > 0) {
         pool.push(d);
         if (_DOW && _DOW[d] !== 0 && _DOW[d] !== 6) { pool.push(d); pool.push(d); }
       }
@@ -164,17 +141,20 @@ function _genOffDays(year, month, D, budget, trailWork = 0) {
       pool.push(...deduped);
     }
 
-    // Pick remaining singles (REST_DAYS_MONTH minus the pair), none adjacent to each other
-    const singlesNeeded = REST_DAYS_MONTH - REST_CONSEC_LEN;
-    const singles = [];
     for (const d of pool) {
-      if (!singles.some(s => Math.abs(s - d) <= 1)) {
-        singles.push(d);
-        if (singles.length === singlesNeeded) break;
-      }
+      offs.add(d);
+      if (offs.size === REST_DAYS_MONTH) break;
     }
-    if (singles.length < singlesNeeded) continue;
-    singles.forEach(d => offs.add(d));
+    if (offs.size < REST_DAYS_MONTH) continue;
+
+    // Rule 1 still limits consecutive rest days, regardless of their placement.
+    let restRun = 0;
+    let restLimitOk = true;
+    for (let d = 1; d <= D; d++) {
+      restRun = offs.has(d) ? restRun + 1 : 0;
+      if (restRun > (CONSEC_LIMITS.off || 99)) { restLimitOk = false; break; }
+    }
+    if (!restLimitOk) continue;
 
     // Structural check: every calendar week must include at least one off day
     // Days outside the month have no assignment, treated as rest → partial weeks at
@@ -483,7 +463,7 @@ function _rebalanceIndividual(draft, emps, year, month, D) {
 
             // Coverage: `under` must not exceed its effective daily cap on this day
             const othersUnder = emps.filter(e => e.id !== emp.id && draft[e.id]?.[date] === under).length;
-            if (othersUnder >= _shiftDayCap(under, year, month, d, emps.length)) continue;
+            if (othersUnder >= _shiftDayCap()) continue;
 
             // Rule 6: gap with adjacent non-off work days
             let gapOk = true;
@@ -518,9 +498,11 @@ function _rebalanceIndividual(draft, emps, year, month, D) {
 }
 
 // Iterative local-search repair to satisfy Rule 5 across all days.
-// Priority: (1) all shifts ≥ 1, (2) no shift exceeds maxPerShift, (3) nudge evening higher.
+// Priority: (1) fill available shifts in coverage order, (2) enforce caps,
+// (3) nudge evening higher when staffing permits.
 function _balanceRule4(draft, emps, year, month, D) {
   const WS    = SHIFTS.filter(s => s.id !== 'off').map(s => s.id);
+  const coverageOrder = _coverageOrder().map(s => s.id);
   const maxPS = _maxPerShift(emps.length);   // scales with team size
 
   // Per-employee shift counts — updated as swaps are made so candidate sorting
@@ -559,14 +541,14 @@ function _balanceRule4(draft, emps, year, month, D) {
         if (s && cnt[s] !== undefined) { cnt[s]++; by[s].push(emp.id); }
       }
       const total = WS.reduce((n, s) => n + cnt[s], 0);
-      if (total < WS.length) continue;  // skip days with fewer workers than shifts
+      const required = coverageOrder.slice(0, total);
 
-      // ── Fix 1: every shift must have ≥ 1 worker ──────────────────────────
-      for (const need of WS) {
+      // ── Fix 1: cover the highest-priority shifts first ───────────────────
+      for (const need of required) {
         if (cnt[need] >= 1) continue;
         anyViol = true;
-        const donors = WS.filter(s => s !== need && cnt[s] > 1)
-                         .sort((a, b) => cnt[b] - cnt[a]);
+        const donors = WS.filter(s => s !== need && cnt[s] > (required.includes(s) ? 1 : 0))
+                         .sort((a, b) => (required.includes(a) - required.includes(b)) || cnt[b] - cnt[a]);
         outer1: for (const from of donors) {
           for (const eid of byMost(by[from], from)) {
             if (_trySetShift(draft, eid, year, month, D, d, need)) {
@@ -580,13 +562,12 @@ function _balanceRule4(draft, emps, year, month, D) {
         }
       }
 
-      // ── Fix 2: no shift may exceed its effective daily cap ───────────────
-      // Night shift is capped at 1 on Tue–Sat (hard rule); others use maxPS.
+      // ── Fix 2: no shift may exceed the daily cap ──────────────────────────
       for (const over of WS) {
-        const cap = _shiftDayCap(over, year, month, d, emps.length);
+        const cap = _shiftDayCap();
         while (cnt[over] > cap) {
           anyViol = true;
-          const under = WS.filter(s => s !== over && cnt[s] < _shiftDayCap(s, year, month, d, emps.length))
+          const under = WS.filter(s => s !== over && cnt[s] < _shiftDayCap())
                           .sort((a, b) => (a === 'evening' ? -1 : b === 'evening' ? 1 : 0));
           let fixed = false;
           for (const to of under) {
@@ -609,7 +590,7 @@ function _balanceRule4(draft, emps, year, month, D) {
       if (_DOW[d] >= 1 && _DOW[d] <= 6 && cnt['day'] > 1) {
         for (const to of ['evening', 'night']) {
           if (cnt[to] === undefined) continue;
-          if (cnt[to] >= _shiftDayCap(to, year, month, d, emps.length)) continue;
+          if (cnt[to] >= _shiftDayCap()) continue;
           for (const eid of byFewest(by['day'], to)) {
             if (_trySetShift(draft, eid, year, month, D, d, to)) {
               cnt[to]++; cnt['day']--;
@@ -741,9 +722,8 @@ async function _runGenerator(year, month, D, emps) {
     }
     if (!ok) continue;
 
-    // ── Step 1b: pre-allocate night shifts (guarantees Rule 7) ───────────
+    // ── Step 1b: pre-allocate night shifts for daily coverage ────────────
     const nightPre = _preAllocateNight(draft, emps, year, month, D);
-    if (!nightPre) continue;  // infeasible off patterns for night coverage — retry
 
     // ── Step 2: assign work shifts with quota-guided rotation ────────────
     // Each employee targets an equal number of days per shift type.
@@ -848,11 +828,7 @@ async function _runGenerator(year, month, D, emps) {
           return true;
         };
 
-        // Exclude night (handled by pre-allocation); safety fallback if empty
-        let eligible = CYCLE.filter(s => s !== 'night' && baseCheck(s));
-        if (eligible.length === 0) {
-          eligible = CYCLE.filter(baseCheck);
-        }
+        const eligible = CYCLE.filter(baseCheck);
 
         if (eligible.length === 0) { ok = false; break; }
 
@@ -914,17 +890,10 @@ async function _runGenerator(year, month, D, emps) {
       const vr = _getViolations(emp.id, year, month);
       if (vr.consecViol.size || vr.weekViol.size || (vr.gapViol?.size || 0) > 0 || vr.rowViol) { valid = false; break; }
     }
-    // Rule 7: verify night ≤ 1 on Tue–Sat (inline check — avoids the heavy
-    // _getDayViolations call × 31 which queries DOM and rebuilds counts)
-    if (valid) {
-      for (let d = 1; d <= D && valid; d++) {
-        if (!_nightCapDay[d]) continue;  // Sun/Mon — no cap
-        let nc = 0;
-        for (const emp of emps) {
-          if (draft[emp.id]?.[ds(year, month, d)] === 'night') nc++;
-        }
-        if (nc > 1) valid = false;
-      }
+    // Rebalancing can change coverage, so check the final draft using the same
+    // priority order and daily caps shown by the validator.
+    for (let d = 1; d <= D && valid; d++) {
+      if (_getDayViolations(year, month, d).hasViol) valid = false;
     }
     for (const emp of emps) schedule[emp.id] = bak[emp.id]; // always restore
 

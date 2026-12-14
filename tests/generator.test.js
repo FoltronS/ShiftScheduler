@@ -1,0 +1,59 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..');
+let seed = 0x87654321;
+const seededMath = Object.create(Math);
+seededMath.random = () => {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 0x100000000;
+};
+const context = vm.createContext({
+  console, Date, Math: seededMath, setTimeout,
+  requestAnimationFrame: cb => cb(),
+});
+for (const name of ['data.js', 'validation.js', 'generator.js']) {
+  vm.runInContext(fs.readFileSync(path.join(root, name), 'utf8'), context, { filename: name });
+}
+const run = code => vm.runInContext(code, context);
+run(`
+  SHIFTS = DEFAULT_SHIFTS.map(s => ({ ...s })); rebuildMaps();
+  employees = Array.from({ length: 6 }, (_, i) => ({ id: 'e' + i }));
+  schedule = {};
+  _setGenLoading = () => {};
+  undoPush = () => {};
+  save = () => {};
+  render = () => {};
+  showToast = message => { globalThis.lastToast = message; };
+`);
+
+(async () => {
+  for (const [count, year, month, days] of [[6, 2026, 12, 31], [4, 2026, 12, 31], [4, 2027, 1, 31]]) {
+    run(`employees = Array.from({ length: ${count} }, (_, i) => ({ id: 'e' + i })); schedule = {};`);
+    context.lastToast = '';
+    await run(`_runGenerator(${year}, ${month}, ${days}, employees)`);
+    assert.match(context.lastToast, /排班已生成/, `${count} workers should generate a schedule`);
+    for (const emp of run('employees')) {
+      const result = run(`_getViolations('${emp.id}', ${year}, ${month})`);
+      assert.equal(result.reasons.length, 0, `${emp.id} has employee-rule violations`);
+    }
+    for (let d = 1; d <= days; d++) {
+      context.day = d;
+      assert.equal(run(`_getDayViolations(${year}, ${month}, day).hasViol`), false, `${count} workers: ${year}-${month}-${d} has coverage violations`);
+      assert.equal(run(`employees.every(e => !!getShift(e.id, ds(${year}, ${month}, day)))`), true);
+    }
+    if (count === 4) {
+      const shortDays = run(`Array.from({ length: ${days} }, (_, i) => i + 1).filter(d =>
+        employees.filter(e => { const s = getShift(e.id, ds(${year}, ${month}, d)); return s && s !== 'off'; }).length === 2)`);
+      assert.ok(shortDays.length > 0, 'four-worker test should include a two-worker day');
+      for (const d of shortDays) {
+        context.day = d;
+        assert.equal(run(`employees.filter(e => getShift(e.id, ds(${year}, ${month}, day)) === 'day').length`), 1);
+        assert.equal(run(`employees.filter(e => getShift(e.id, ds(${year}, ${month}, day)) === 'evening').length`), 1);
+      }
+    }
+  }
+  console.log('Full-month generator and validation checks passed.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,6 +1,6 @@
 # ShiftScheduler
 
-A single-file, browser-based shift scheduling tool. No installation, no server — open `index.html` and start scheduling.
+A browser-based shift scheduling tool for static hosting.
 
 ---
 
@@ -13,10 +13,13 @@ ShiftScheduler/
 ├── data.js
 ├── validation.js
 ├── generator.js
-└── app.js
+├── app.js
+└── template.csv
 ```
 
-Open `index.html` in any modern browser. All data is saved automatically to `localStorage`.
+Serve the repository as a static site, with `index.html` and `template.csv` at the site root. A fresh browser reads the employees and any assignments directly from `template.csv`; the calendar opens on the current month. Reloading also returns to the current month. All changes are saved automatically to `localStorage`.
+
+For local development, run a static server in this directory (for example, `python -m http.server 8000`) and open `http://localhost:8000`. Opening `index.html` via `file://` cannot load the default CSV.
 
 ---
 
@@ -121,10 +124,10 @@ Click **随机排班** to auto-generate a full month's schedule for all visible 
 
 ### What the generator guarantees
 - All scheduling rules (1–6, see below) are satisfied
-- Every shift type has at least one worker per day
+- When staff are short, the 08:00–16:00 shift has first priority, then 16:00–00:00; night coverage follows when enough workers are available
 - No shift type exceeds the per-day capacity limit
-- Each employee has exactly the required number of rest days with the required consecutive-rest block
-- Per-shift-type counts are balanced across employees within **±2 days** of the cross-employee mean
+- Each employee has exactly the required number of rest days
+- Per-shift-type counts are balanced across employees within **±2 days** of the cross-employee mean when possible; after 400 attempts, the generator allows **±3 days**
 - The month-end state does not make the following month impossible to schedule (tail feasibility check)
 
 If the generator cannot find a valid schedule within 800 attempts it reports failure — usually caused by too few employees (minimum 3 required) or very restrictive rule constants.
@@ -138,8 +141,8 @@ If the generator cannot find a valid schedule within 800 attempts it reports fai
 | 1 | Maximum consecutive days per shift type: **夜班 ≤ 3, 白班 ≤ 5, 晚班 ≤ 4, 休息 ≤ 2** |
 | 2 | After reaching the consecutive limit the next calendar day **must** be 休息 |
 | 3 | No more than **5 consecutive working days** (any mix of shift types) |
-| 4 | Exactly **8 rest days** per month, including exactly **one block of 2 consecutive rest days** |
-| 5 | Every shift type must have **≥ 1 worker** per day; no shift may exceed `max(2, ⌈employees ÷ shift_types⌉)` workers |
+| 4 | Exactly **8 rest days** per month |
+| 5 | Fill **08:00–16:00**, then **16:00–00:00**, then night when workers are fewer than shifts; with enough workers, every shift needs **≥ 1 worker**. No shift may exceed `max(2, ⌈employees ÷ shift_types⌉)` workers. |
 | 6 | The gap between consecutive work shifts must be **> 8 hours** (e.g. 晚班 → 夜班 on the next day is only 0 h — forbidden) |
 
 Rules 1–3 and 6 are checked across month boundaries (the tail of the previous month is read from saved data).
@@ -182,7 +185,7 @@ Click **添加班次类型** to add a new shift. Click **恢复默认** to reset
 
 ## Data Persistence
 
-All data is stored in `localStorage` under the keys `ss_emp`, `ss_sch`, `ss_shifts`, `ss_default_dept`, `ss_mon`, and `ss_locked`. Clearing browser storage resets the app. There is no server-side storage or account system.
+All data is stored in `localStorage` under template-specific keys for employees, schedules, shift settings, and locks. Clearing browser storage restores the CSV defaults. The saved month is ignored on reload so the calendar always opens on the current month. There is no server-side storage or account system.
 
 ---
 

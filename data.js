@@ -123,6 +123,55 @@ const isWE = (y, m, d) => { const w = wday(y, m, d); return w === 0 || w === 6; 
 const isTD = (y, m, d) => { const n = new Date(); return n.getFullYear() === y && n.getMonth() + 1 === m && n.getDate() === d; };
 const esc  = s => (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
+function _parseCSVLine(line) {
+  const res = []; let cur = '', inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') inQ = !inQ;
+    else if (c === ',' && !inQ) { res.push(cur.trim()); cur = ''; }
+    else cur += c;
+  }
+  res.push(cur.trim());
+  return res;
+}
+
+function _parseDefaultTemplate(csv) {
+  const lines = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/).filter(Boolean);
+  const headers = _parseCSVLine(lines[0]);
+  if (headers[0] !== 'UID' || headers[1] !== 'name') throw new Error('Invalid default template header');
+  const dates = headers.slice(2).map(header => {
+    const m = header.match(/^(?:(\d{4})\/(\d{1,2})\/(\d{1,2})|(\d{1,2})\/(\d{1,2})\/(\d{4}))$/);
+    if (!m) throw new Error('Invalid default template date');
+    return ds(+(m[1] || m[6]), +(m[2] || m[4]), +(m[3] || m[5]));
+  });
+  if (!dates.length) throw new Error('Default template has no dates');
+
+  const importedEmployees = [];
+  const importedSchedule = {};
+  for (const line of lines.slice(1)) {
+    const cols = _parseCSVLine(line);
+    const eid = (cols[0] || '').trim();
+    const name = (cols[1] || '').trim();
+    if (!name) continue;
+    const emp = { id: uid(), eid, name, dept: defaultDept, deptManual: false };
+    importedEmployees.push(emp);
+    importedSchedule[emp.id] = {};
+    dates.forEach((date, i) => {
+      const raw = (cols[i + 2] || '').trim();
+      const sid = OMAP[raw] || (raw === '-' ? 'off' : null);
+      if (sid) importedSchedule[emp.id][date] = sid;
+    });
+  }
+  const [year, month] = dates[0].split('-').map(Number);
+  return { employees: importedEmployees, schedule: importedSchedule, year, month };
+}
+
+async function loadDefaultTemplate() {
+  const response = await fetch('template.csv', { cache: 'no-store' });
+  if (!response.ok) throw new Error(`template.csv returned ${response.status}`);
+  return _parseDefaultTemplate(await response.text());
+}
+
 const WDAYS = ['周日','周一','周二','周三','周四','周五','周六'];
 
 function visibleEmployees() {
@@ -154,8 +203,8 @@ function toggleShowHidden() {
 //  Rule 1  – consecutive limits: per shift, stored as shift.consec
 //  Rule 2  – after hitting the consecutive limit the NEXT day must be rest
 //  Rule 3  – no more than MAX_WORK_RUN consecutive work days (any shift type)
-//  Rule 4  – exactly 8 rest days/month, with exactly one 2-day block
-//  Rule 5  – per-day: every shift needs ≥1 worker; max scales with team size
+//  Rule 4  – exactly 8 rest days/month
+//  Rule 5  – per-day: prioritize day/evening coverage when staff are short; max scales with team size
 //  Rule 6  – rest between consecutive shifts must be > MIN_SHIFT_GAP hours
 // ─────────────────────────────────────────────────────────────────────────────
 // Derived from SHIFTS[].consec — rebuilt by rebuildMaps() whenever shifts change
@@ -163,8 +212,6 @@ let CONSEC_LIMITS     = {};
 const MAX_WORK_RUN    = 5;   // Rule 3: max consecutive work days (any shift type) before rest
 const MIN_SHIFT_GAP   = 8;   // Rule 6: gap between consecutive shifts (hours, exclusive)
 const REST_DAYS_MONTH = 8;   // Rule 4: required rest days per month
-const REST_CONSEC_LEN = 2;   // Rule 4: exactly-N consecutive rest block length
-const REST_CONSEC_CNT = 1;   // Rule 4: how many such blocks required
 const MIN_PER_SHIFT   = 1;   // Rule 5: minimum workers per shift per day
 
 // Parse shift end hour from time string "HH:MM–HH:MM" (midnight end → 24)
@@ -328,7 +375,6 @@ function _loadTemplateData() {
 
   const e   = localStorage.getItem(_tplKey('ss_emp'));
   const sc  = localStorage.getItem(_tplKey('ss_sch'));
-  const mo  = localStorage.getItem(_tplKey('ss_mon'));
   const dd  = localStorage.getItem(_tplKey('ss_default_dept'));
   const lk  = localStorage.getItem(_tplKey('ss_locked'));
 
@@ -343,8 +389,9 @@ function _loadTemplateData() {
     if (!emp.eid) emp.eid = '0';
   });
 
-  if (mo) { const p = JSON.parse(mo); curYear = p.y; curMonth = p.m; }
-  else    { const n = new Date(); curYear = n.getFullYear(); curMonth = n.getMonth() + 1; }
+  const now = new Date();
+  curYear = now.getFullYear();
+  curMonth = now.getMonth() + 1;
 
   // Persist any migrations applied above
   if (e) localStorage.setItem(_tplKey('ss_emp'), JSON.stringify(employees));

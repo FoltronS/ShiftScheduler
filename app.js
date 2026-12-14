@@ -780,18 +780,6 @@ function importCSV(ev) {
   reader.readAsArrayBuffer(file);
 }
 
-function _parseCSVLine(line) {
-  const res = []; let cur = '', inQ = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === '"') inQ = !inQ;
-    else if (c === ',' && !inQ) { res.push(cur.trim()); cur = ''; }
-    else cur += c;
-  }
-  res.push(cur.trim());
-  return res;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  MONTH NAVIGATION & VIEW SWITCH
 // ─────────────────────────────────────────────────────────────────────────────
@@ -859,7 +847,7 @@ function openRulesModal() {
     if (lim === undefined) return;
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><span class="shift-dot" style="background:${s.color}"></span>${s.lbl}${s.sub && s.sub !== '—' ? ' (' + s.sub + ')' : ''}</td>
+      <td><span class="shift-dot" style="background:${s.color}"></span>${esc(s.lbl)}${s.sub && s.sub !== '—' ? ' (' + esc(s.sub) + ')' : ''}</td>
       <td>${lim} 天</td>`;
     tbody.appendChild(tr);
   });
@@ -867,8 +855,6 @@ function openRulesModal() {
   document.getElementById('rules-min-gap').textContent = MIN_SHIFT_GAP;
   document.getElementById('rules-shift-count').textContent = SHIFTS.filter(s => s.id !== 'off').length;
   document.getElementById('rules-rest-days').textContent = REST_DAYS_MONTH;
-  document.getElementById('rules-consec-len').textContent = REST_CONSEC_LEN;
-  document.getElementById('rules-consec-cnt').textContent = REST_CONSEC_CNT;
   document.getElementById('rules-min-per-shift').textContent = MIN_PER_SHIFT;
   document.getElementById('rules-overlay').classList.add('open');
 }
@@ -1697,6 +1683,25 @@ document.addEventListener('keydown', e => {
 // ─────────────────────────────────────────────────────────────────────────────
 //  INIT
 // ─────────────────────────────────────────────────────────────────────────────
-load();
-render();
-renderTemplateSwitcher();
+async function initializeApp() {
+  load();
+  const needsDefault = currentTplId === '_default' &&
+    _TPL_KEYS.every(key => localStorage.getItem(_tplKey(key)) === null);
+  if (needsDefault) {
+    try {
+      const initial = await loadDefaultTemplate();
+      employees = initial.employees;
+      schedule = initial.schedule;
+      save();
+    } catch (error) {
+      console.error('Could not load template.csv:', error);
+      render();
+      renderTemplateSwitcher();
+      showToast('无法加载默认 template.csv，请检查部署文件', 5000);
+      return;
+    }
+  }
+  render();
+  renderTemplateSwitcher();
+}
+initializeApp();

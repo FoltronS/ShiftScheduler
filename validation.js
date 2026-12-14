@@ -98,7 +98,7 @@ function _getViolations(empId, year, month) {
   }
 
   // ── Rule 4 ──────────────────────────────────────────────────────────────────
-  let offTotal = 0, exactTwoRuns = 0;
+  let offTotal = 0;
   { let d = 1;
     while (d <= days) {
       const sid = getShift(empId, ds(year, month, d));
@@ -107,18 +107,13 @@ function _getViolations(empId, year, month) {
         while (e <= days && getShift(empId, ds(year, month, e)) === 'off') e++;
         const len = e - d;
         offTotal += len;
-        if (len === 2) exactTwoRuns++;
         d = e;
       } else d++;
     }
   }
-  rowViol = (offTotal !== REST_DAYS_MONTH) || (exactTwoRuns !== REST_CONSEC_CNT);
+  rowViol = offTotal !== REST_DAYS_MONTH;
   if (offTotal !== REST_DAYS_MONTH)
     reasons.push({ rule: 4, text: `休息天数：${offTotal} 天（需 ${REST_DAYS_MONTH} 天）` });
-  if (exactTwoRuns !== REST_CONSEC_CNT)
-    reasons.push({ rule: 4, text: exactTwoRuns === 0
-      ? `缺少连续 ${REST_CONSEC_LEN} 天的休息段`
-      : `连续 ${REST_CONSEC_LEN} 天休息：${exactTwoRuns} 次（需恰好 ${REST_CONSEC_CNT} 次）` });
 
   // ── Rule 6: rest between consecutive shifts must be > MIN_SHIFT_GAP hours ───
   for (let d = 1; d <= days; d++) {
@@ -141,13 +136,24 @@ function _getViolations(empId, year, month) {
   return { consecViol, weekViol, gapViol, rowViol, reasons };
 }
 
-//  RULE 5 — per-day: each work shift needs ≥1 worker; max scales with team size
+//  RULE 5 — per-day: fill available shifts in priority order; max scales with team size
 //  (evening / 16-24 can have up to maxPerShift workers, not a fixed cap)
 //  maxPerShift = max(2, ceil(visibleWorkers / 3))
 //  ≤6 workers → max 2 | 7–9 → max 3 | 10–12 → max 4 …
 function _maxPerShift(empCount) {
   const workShifts = SHIFTS.filter(s => s.id !== 'off').length || 1;
   return Math.max(2, Math.ceil(empCount / workShifts));
+}
+
+// When a day is short-staffed, cover 8–16 and 16–24 before the night shift.
+function _coverageOrder() {
+  const workShifts = SHIFTS.filter(s => s.id !== 'off');
+  const priority = ['day', 'evening'];
+  return [
+    ...priority.flatMap(id => workShifts.filter(s => s.id === id)),
+    ...workShifts.filter(s => !priority.includes(s.id) && s.id !== 'night'),
+    ...workShifts.filter(s => s.id === 'night'),
+  ];
 }
 
 function _getDayViolations(year, month, d) {
@@ -159,22 +165,14 @@ function _getDayViolations(year, month, d) {
   const totalWorking = vis.filter(emp => {
     const s = getShift(emp.id, date); return s && s !== 'off';
   }).length;
+  const required = new Set(_coverageOrder().slice(0, totalWorking).map(s => s.id));
   workShifts.forEach(s => {
     const count   = vis.filter(emp => getShift(emp.id, date) === s.id).length;
-    // All shifts need ≥1 worker (only flagged when enough staff exist to cover all shifts)
-    const minViol = totalWorking >= workShifts.length && count < 1;
+    const minViol = required.has(s.id) && count < 1;
     if (count > maxPS || minViol)
-      violations.push({ rule: 4, sid: s.id, lbl: s.lbl, count, maxPS });
+      violations.push({ rule: 5, sid: s.id, lbl: s.lbl, count, maxPS });
   });
 
-  // Rule 7 (hard): night shift max 1 worker on Tue–Sat
-  const dow = new Date(year, month - 1, d).getDay(); // 0=Sun, 6=Sat
-  if (dow >= 2 && dow <= 6) {
-    const nightCount = vis.filter(emp => getShift(emp.id, date) === 'night').length;
-    // Only report if Rule 4 didn't already flag it (Rule 4 uses a looser cap)
-    if (nightCount > 1 && !violations.some(v => v.sid === 'night'))
-      violations.push({ rule: 7, sid: 'night', lbl: '夜班', count: nightCount, maxPS: 1 });
-  }
   // Rule 8 (soft): day shift ≤1 on Mon–Sat — generator optimises for this but
   // violations are not surfaced in the UI since they are expected and acceptable.
 
@@ -210,7 +208,6 @@ function openViolationsModal() {
     4:   { bg: '#fdf4ff', bd: '#e9d5ff', cl: '#7e22ce', lb: '规则 4'  },
     5:   { bg: '#fff7ed', bd: '#fed7aa', cl: '#c2410c', lb: '规则 5'  },
     6:   { bg: '#fef2f2', bd: '#fca5a5', cl: '#dc2626', lb: '规则 6'  },
-    7:   { bg: '#fef2f2', bd: '#fca5a5', cl: '#dc2626', lb: '规则 7'  },
   };
 
   function rBadge(rule) {
@@ -237,8 +234,6 @@ function openViolationsModal() {
       let text;
       if (v.count < 1) {
         text = v.lbl + '：0人（需至少 1 人）';
-      } else if (v.rule === 7) {
-        text = '夜班 ' + v.count + ' 人（周二-六上限 1 人）';
       } else {
         text = v.lbl + '：' + v.count + ' 人（上限 ' + v.maxPS + ' 人）';
       }
